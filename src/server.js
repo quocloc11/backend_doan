@@ -12,7 +12,8 @@ app.use(cors());
 
 // Gắn các nhóm Routes vào hệ thống tiền tố /api
 app.use('/api/auth', require('./routes/authRoutes'));
-app.use('/api', require('./routes/chargingRoutes')); // phục vụ cả /stations và /charging/stop
+app.use('/api', require('./routes/chargingRoutes')); // /api/stations và /api/stop
+app.use('/api', require('./routes/chargerRoutes'));
 
 const paymentRoutes = require('./routes/paymentRoutes');
 app.use('/api/payment', paymentRoutes);
