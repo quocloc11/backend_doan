@@ -1,3 +1,4 @@
+const { deviceState } = require('./deviceState');
 const timestamp = require('./timestamp');
 const CHARGERS_COLLECTION = 'Chargers';
 
@@ -27,12 +28,15 @@ async function listChargers(db, { stationId, status }) {
 
   const chargers = snapshot.docs.map(doc => {
     const charger = doc.data();
+    const state = deviceState(charger);
     return {
       id: doc.id,
       stationId: charger.stationId,
       code: charger.code,
       updatedAt: timestamp(charger.updatedAt),
-      status: CHARGER_STATUSES.includes(charger.status) ? charger.status : 'unknown',
+      status: state.offline ? 'offline' : charger.maintenance ? 'maintenance'
+        : CHARGER_STATUSES.includes(charger.status) ? charger.status : 'unknown',
+      ...(charger.deviceManaged || state.lastSeenAt ? { ...state, deviceManaged: charger.deviceManaged === true, maintenance: charger.maintenance === true } : {}),
     };
   });
   const data = status ? chargers.filter(charger => charger.status === status) : chargers;

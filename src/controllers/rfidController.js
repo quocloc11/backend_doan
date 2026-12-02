@@ -1,6 +1,14 @@
 const admin = require('firebase-admin');
 const { db } = require('../config/firebase');
 
+async function usesDeviceProtocol(stationId) {
+  if (typeof stationId !== 'string' || !stationId || stationId.includes('/')) return false;
+  const station = await db.collection('Stations').doc(stationId).get();
+  return station.data()?.deviceProtocol === 'v2';
+}
+
+exports.usesDeviceProtocol = usesDeviceProtocol;
+
 // ==========================================
 // 1. API XÁC THỰC THẺ RFID (ESP32 QUẸT THẺ)
 // ==========================================
@@ -10,6 +18,10 @@ exports.verifyRfidForCharging = async (req, res) => {
 
     if (!rfidUid) {
       return res.status(400).json({ allowed: false, message: 'Thiếu mã UID thẻ RFID!' });
+    }
+
+    if (await usesDeviceProtocol(stationId)) {
+      return res.status(409).json({ allowed: false, message: 'Trạm yêu cầu giao thức thiết bị mới.' });
     }
 
     let userId = null;
@@ -39,6 +51,10 @@ exports.verifyRfidForCharging = async (req, res) => {
 
     if (!userId || !cardFound) {
       return res.status(404).json({ allowed: false, message: 'Thẻ RFID chưa được liên kết với bất kỳ tài khoản nào!' });
+    }
+
+    if (cardFound.locked === true) {
+      return res.status(403).json({ allowed: false, message: 'Thẻ RFID đã bị khóa.' });
     }
 
     // Kiểm tra số dư ví của User sở hữu thẻ
@@ -85,6 +101,9 @@ exports.verifyRfidForCharging = async (req, res) => {
 exports.handleStationStart = async (req, res) => {
   try {
     const { stationId } = req.body;
+    if (await usesDeviceProtocol(stationId)) {
+      return res.status(409).json({ success: false, message: 'Trạm yêu cầu giao thức thiết bị mới.' });
+    }
     console.log(`⚡ Trụ ${stationId} đã BẮT ĐẦU SẠC từ phần cứng.`);
 
     // Cập nhật trạng thái 'charging' lên Firestore
@@ -107,6 +126,9 @@ exports.handleStationStart = async (req, res) => {
 exports.handleStationStop = async (req, res) => {
   try {
     const { stationId, totalSeconds } = req.body;
+    if (await usesDeviceProtocol(stationId)) {
+      return res.status(409).json({ success: false, message: 'Trạm yêu cầu giao thức thiết bị mới.' });
+    }
     console.log(`🛑 Trụ ${stationId} ĐÃ DỪNG SẠC. Tổng thời gian sạc: ${totalSeconds} giây`);
 
     // Cập nhật trạng thái hoàn thành lên Firestore

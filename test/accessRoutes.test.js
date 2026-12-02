@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { after, before, mock, test } = require('node:test');
 const express = require('express');
+const { createHash } = require('node:crypto');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 
@@ -27,7 +28,14 @@ const records = {
     unknown: { amount: 150 },
     missing: { status: 'completed' },
   },
-  Stations: { ST1: { name: 'Station 1', status: 'Active', total_slots: 2 } },
+  Stations: {
+    ST1: { name: 'Station 1', status: 'Active', total_slots: 2 },
+    managed: { name: 'Managed', status: 'Active', deviceProtocol: 'v2' },
+  },
+  Chargers: {
+    managed: { deviceManaged: true, stationId: 'managed', status: 'unknown',
+      deviceKeyHash: createHash('sha256').update('test-hardware').digest('hex') },
+  },
   ChargingSessions: {
     s1: { userId: 'u1', stationId: 'ST1', chargerId: 'CH1', status: 'charging', updatedAt: { toDate: () => new Date(updatedAt) } },
     s2: { userId: 'u2', stationId: 'ST1', chargerId: 'CH2', status: 'completed' },
@@ -267,4 +275,37 @@ test('report handles absent amounts, zero, one-sided bounds and invalid ranges',
   for (const query of ['minAmount=-1', 'minAmount=2&maxAmount=1', 'maxAmount=1.5', 'maxAmount=', 'minAmount=1&minAmount=2', 'maxAmount=9007199254740992']) {
     assert.equal((await request('/admin/transaction-report?' + query, { auth })).status, 400, query);
   }
+});
+
+test('login validates missing input and explains an absent stored hash', async () => {
+  for (const body of [{}, { email: 'user@example.invalid' }, { password: 'x' }, { email: 'x', password: 1 }]) {
+    const response = await request('/auth/login', { method: 'POST', body });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).message, /email và mật khẩu/);
+  }
+  const response = await request('/auth/login', {
+    method: 'POST', body: { email: 'other@example.invalid', password: 'not-set' },
+  });
+  assert.equal(response.status, 401);
+  assert.match((await response.json()).message, /chưa có mật khẩu hợp lệ/);
+});
+
+test('device HTTP heartbeat requires its own credentials and v2 rejects legacy bypasses', async () => {
+  const path = '/device/chargers/managed/heartbeat';
+  const body = { relayClosed: false, voltage: 220 };
+  assert.equal((await request(path, { method: 'POST', body, auth: token('admin') })).status, 401);
+  const allowed = await request(path, { method: 'POST', body, auth: 'test-hardware' });
+  assert.equal(allowed.status, 200);
+  assert.deepEqual((await allowed.json()).data, { sessionId: null, stopRequested: false });
+  assert.equal(writes.at(-1).name, 'Chargers');
+  assert.equal(writes.at(-1).values.voltage, 220);
+  for (const [legacyPath, legacyBody] of [
+    ['/station/rfid-scan', { rfidUid: 'CARD1', stationId: 'managed' }],
+    ['/station/start', { stationId: 'managed' }],
+    ['/station/stop', { stationId: 'managed', totalSeconds: 1 }],
+    ['/stop', { station_id: 'managed', user_id: 'u1', cost: 1 }],
+  ]) {
+    assert.equal((await request(legacyPath, { method: 'POST', body: legacyBody })).status, 409);
+  }
+  assert.equal((await request('/admin/sessions/s1/remote-stop', { method: 'POST', auth: token('u1') })).status, 403);
 });

@@ -7,12 +7,12 @@ const jwt = require('jsonwebtoken');
 const authService = {
   // 1. Đăng ký tài khoản chuẩn bảo mật
   register: async ({ email, password, full_name, phone }) => {
-    if (!email || !password) {
+    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
       throw new Error('Vui lòng nhập đầy đủ email và mật khẩu!');
     }
 
     const userRef = db.collection('Users');
-    const snapshot = await userRef.where('email', '==', email).get();
+    const snapshot = await userRef.where('email', '==', email.trim()).get();
 
     if (!snapshot.empty) {
       throw new Error('Email này đã được đăng ký trong hệ thống!');
@@ -24,7 +24,7 @@ const authService = {
 
     // Lưu vào Firestore (🌟 Bổ sung thêm mặc định role: 'user' khi đăng ký mới)
     const newUserRef = await userRef.add({
-      email,
+      email: email.trim(),
       password: hashedPassword,
       full_name: full_name || 'Khách hàng EV',
       phone: phone || '',
@@ -35,7 +35,7 @@ const authService = {
 
     return {
       id: newUserRef.id,
-      email,
+      email: email.trim(),
       full_name: full_name || 'Khách hàng EV',
       role: 'user',
       wallet_balance: 500000
@@ -44,12 +44,12 @@ const authService = {
 
   // 2. Đăng nhập hệ thống & Cấp Token
   login: async ({ email, password }) => {
-    if (!email || !password) {
+    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
       throw new Error('Vui lòng nhập đầy đủ email và mật khẩu!');
     }
 
     const userRef = db.collection('Users');
-    const snapshot = await userRef.where('email', '==', email).get();
+    const snapshot = await userRef.where('email', '==', email.trim()).get();
 
     if (snapshot.empty) {
       throw new Error('Email không tồn tại trong hệ thống!');
@@ -63,6 +63,10 @@ const authService = {
     });
 
     // So sánh mật khẩu nhập vào với mật khẩu đã mã hóa trong DB
+    if (typeof userData.password !== 'string' ||
+        !/^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(userData.password)) {
+      throw new Error('Tài khoản chưa có mật khẩu hợp lệ. Vui lòng đặt lại mật khẩu.');
+    }
     const isMatch = await bcrypt.compare(password, userData.password);
     if (!isMatch) {
       throw new Error('Mật khẩu không chính xác!');

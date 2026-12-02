@@ -8,7 +8,7 @@ const stationFields = {
   latitude: value => Number.isFinite(value) && Math.abs(value) <= 90,
   longitude: value => Number.isFinite(value) && Math.abs(value) <= 180,
   total_slots: value => Number.isSafeInteger(value) && value >= 0,
-  price_per_kwh: value => Number.isFinite(value) && value > 0,
+  price_per_kwh: value => Number.isSafeInteger(value) && value > 0,
 };
 
 function stationMetadata(body) {

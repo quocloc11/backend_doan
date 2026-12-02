@@ -8,8 +8,11 @@ function validId(value) {
 
 function sessionView(doc) {
   const { stationId, chargerId, status, startedAt, endedAt, updatedAt } = doc.data();
+  const data = doc.data();
   return {
     id: doc.id, stationId, chargerId, status, startedAt: timestamp(startedAt),
+    ...(data.authorizedAt ? { source: 'device', reason: data.reason ?? null,
+      energyKwh: data.energyKwh ?? null, stopRequestedAt: timestamp(data.stopRequestedAt) } : {}),
     endedAt: timestamp(endedAt), updatedAt: timestamp(updatedAt),
   };
 }

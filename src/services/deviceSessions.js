@@ -1,0 +1,173 @@
+const { createHash, timingSafeEqual } = require('node:crypto');
+const { db } = require('../config/firebase');
+const { deviceState } = require('../models/deviceState');
+
+const chargers = db.collection.bind(db, 'Chargers');
+const sessions = db.collection.bind(db, 'ChargingSessions');
+const locks = db.collection.bind(db, 'ChargingUserLocks');
+
+function fail(status, message) {
+  throw Object.assign(new Error(message), { status });
+}
+
+function verifyDevice(charger, token) {
+  const hash = charger?.deviceKeyHash;
+  if (!charger?.deviceManaged || typeof token !== 'string' ||
+      typeof hash !== 'string' || !/^[a-f0-9]{64}$/i.test(hash) ||
+      !timingSafeEqual(Buffer.from(hash, 'hex'), createHash('sha256').update(token).digest())) {
+    fail(401, 'Thiết bị chưa được xác thực.');
+  }
+}
+
+async function registeredCharger(transaction, chargerId, token) {
+  const ref = chargers().doc(chargerId);
+  const data = (await transaction.get(ref)).data();
+  verifyDevice(data, token);
+  return { ref, data };
+}
+
+async function heartbeat(chargerId, token, reading) {
+  const { relayClosed, voltage = null, current = null, temperature = null } = reading;
+  return db.runTransaction(async tx => {
+    const { ref, data } = await registeredCharger(tx, chargerId, token);
+    const now = new Date();
+    const sessionId = data.activeSessionId || null;
+    const sessionRef = sessionId ? sessions().doc(sessionId) : null;
+    const session = sessionRef ? (await tx.get(sessionRef)).data() : null;
+    const status = data.status === 'faulted' ? 'faulted' : data.maintenance ? 'maintenance'
+      : sessionId ? 'charging' : relayClosed ? 'faulted' : 'available';
+    if (session?.status === 'active' && relayClosed) {
+      tx.update(sessionRef, { status: 'charging', startedAt: now, updatedAt: now });
+    }
+    tx.update(ref, { relayClosed, voltage, current, temperature, lastSeenAt: now, updatedAt: now, status });
+    return { sessionId, stopRequested: Boolean(session?.stopRequestedAt) || status === 'faulted' || (relayClosed && !sessionId) };
+  });
+}
+
+async function startSession(chargerId, token, uid) {
+  const session = sessions().doc();
+  return db.runTransaction(async tx => {
+    const { ref, data } = await registeredCharger(tx, chargerId, token);
+    if (data.maintenance || !['available', 'online'].includes(data.status) || data.activeSessionId ||
+        deviceState(data).offline || data.relayClosed !== false) {
+      fail(409, 'Trụ sạc chưa sẵn sàng hoặc đang bảo trì.');
+    }
+
+    const station = (await tx.get(db.collection('Stations').doc(data.stationId))).data();
+    if (station?.deviceProtocol !== 'v2' || !['active', 'available', 'online'].includes(String(station.status).toLowerCase())) {
+      fail(409, 'Trạm sạc chưa sẵn sàng.');
+    }
+    const price = Number(station.price_per_kwh);
+    if (!Number.isSafeInteger(price) || price <= 0) fail(409, 'Trạm chưa có đơn giá hợp lệ.');
+
+    const cards = await tx.get(db.collection('Rfids').where('rfid_uid', '==', uid));
+    if (cards.size !== 1) fail(403, 'Thẻ RFID chưa được liên kết hợp lệ.');
+    const card = cards.docs[0].data();
+    if (card.locked === true) fail(403, 'Thẻ RFID đã bị khóa.');
+    const userRef = db.collection('Users').doc(card.user_id);
+    const lock = locks().doc(card.user_id);
+    const user = (await tx.get(userRef)).data();
+    if (!user || !Number.isSafeInteger(user.wallet_balance) || user.wallet_balance < 10000) {
+      fail(403, 'Số dư ví phải từ 10.000 VND.');
+    }
+    if ((await tx.get(lock)).exists) fail(409, 'Tài khoản đang có phiên sạc khác.');
+
+    const now = new Date();
+    tx.create(lock, { sessionId: session.id });
+    tx.create(session, {
+      stationId: data.stationId, chargerId, userId: card.user_id, rfidUid: uid,
+      status: 'active', pricePerKwh: price, authorizedAt: now, updatedAt: now,
+    });
+    tx.update(ref, { activeSessionId: session.id, status: 'charging', updatedAt: now });
+    return { sessionId: session.id, allowed: true, pricePerKwh: price };
+  });
+}
+
+const faultReasons = new Set(['overcurrent', 'overtemperature', 'emergency']);
+const finalStates = new Set(['completed', 'stopped', 'faulted', 'interrupted']);
+
+async function stopSession(chargerId, token, sessionId, reading) {
+  const sessionRef = sessions().doc(sessionId);
+  const paymentRef = db.collection('Transactions').doc('device-' + sessionId);
+  return db.runTransaction(async tx => {
+    const { ref, data } = await registeredCharger(tx, chargerId, token);
+    const session = (await tx.get(sessionRef)).data();
+    if (!session || session.chargerId !== chargerId) fail(404, 'Không tìm thấy phiên sạc.');
+    if (finalStates.has(session.status)) return { sessionId, status: session.status, chargedAmount: session.chargedAmount ?? null };
+    if (data.activeSessionId !== sessionId) fail(409, 'Phiên không còn gắn với trụ.');
+    if (reading.relayClosed !== false) fail(409, 'Chưa xác nhận relay đã ngắt.');
+
+    const userRef = db.collection('Users').doc(session.userId);
+    const user = (await tx.get(userRef)).data();
+    const lock = locks().doc(session.userId);
+    const lockData = (await tx.get(lock)).data();
+    const cost = Math.round(reading.energyKwh * session.pricePerKwh);
+    if (!Number.isSafeInteger(cost) || cost < 0) fail(400, 'Điện năng hoặc đơn giá không hợp lệ.');
+    const balance = user?.wallet_balance;
+    const settledAmount = Number.isSafeInteger(balance) && balance >= 0 ? Math.min(balance, cost) : 0;
+    const confirmed = Boolean(user) && (settledAmount > 0 || cost === 0);
+
+    const now = new Date();
+    const reason = reading.reason === 'admin_remote' && !session.stopRequestedAt ? 'user_stop' : reading.reason;
+    const faulted = faultReasons.has(reason);
+    const status = faulted ? 'faulted' : reason === 'admin_remote' ? 'stopped' : 'completed';
+
+    if (settledAmount) tx.update(userRef, { wallet_balance: balance - settledAmount });
+    tx.create(paymentRef, {
+      transaction_type: 'charging', status: 'completed', session_id: sessionId,
+      station_id: session.stationId, charger_id: chargerId, user_id: session.userId,
+      energy_kwh: reading.energyKwh, cost, settled_amount: settledAmount,
+      settlement_status: confirmed ? 'confirmed' : 'unconfirmed', date: now,
+    });
+    tx.update(sessionRef, { status, reason, energyKwh: reading.energyKwh, chargedAmount: settledAmount, endedAt: now, updatedAt: now });
+    tx.update(ref, {
+      status: faulted ? 'faulted' : data.maintenance ? 'maintenance' : 'available',
+      activeSessionId: null, relayClosed: false, lastSeenAt: now, updatedAt: now,
+      voltage: reading.voltage ?? null, current: reading.current ?? null, temperature: reading.temperature ?? null,
+    });
+    if (lockData?.sessionId === sessionId) tx.delete(lock);
+    if (faulted) {
+      tx.create(db.collection('DeviceAlerts').doc('session-' + sessionId), {
+        stationId: session.stationId, chargerId, sessionId, reason,
+        voltage: reading.voltage ?? null, current: reading.current ?? null,
+        temperature: reading.temperature ?? null, createdAt: now,
+      });
+    }
+    return { sessionId, status, chargedAmount: settledAmount };
+  });
+}
+
+async function requestStop(sessionId, userId) {
+  const ref = sessions().doc(sessionId);
+  return db.runTransaction(async tx => {
+    const session = (await tx.get(ref)).data();
+    if (!session) fail(404, 'Không tìm thấy phiên sạc.');
+    if (!['active', 'charging'].includes(session.status)) fail(409, 'Phiên sạc đã kết thúc.');
+    const charger = (await tx.get(chargers().doc(session.chargerId))).data();
+    if (!charger?.deviceManaged || charger.activeSessionId !== sessionId) fail(409, 'Thiết bị chưa hỗ trợ yêu cầu dừng.');
+    if (!session.stopRequestedAt) {
+      const now = new Date();
+      tx.update(ref, { stopRequestedAt: now, stopRequestedBy: userId, updatedAt: now });
+    }
+    return { sessionId, stopRequested: true };
+  });
+}
+
+async function reportIdleFault(chargerId, token, eventId, reading) {
+  return db.runTransaction(async tx => {
+    const { ref, data } = await registeredCharger(tx, chargerId, token);
+    const alert = db.collection('DeviceAlerts').doc(chargerId + ':' + eventId);
+    if ((await tx.get(alert)).exists) return;
+    if (data.activeSessionId) fail(409, 'Gửi sự cố cùng mã phiên và điện năng qua endpoint kết thúc phiên.');
+    const now = new Date();
+    tx.create(alert, {
+      stationId: data.stationId, chargerId, reason: reading.reason,
+      voltage: reading.voltage ?? null, current: reading.current ?? null,
+      temperature: reading.temperature ?? null, createdAt: now,
+    });
+    tx.update(ref, { status: 'faulted', relayClosed: false, lastSeenAt: now, updatedAt: now,
+      voltage: reading.voltage ?? null, current: reading.current ?? null, temperature: reading.temperature ?? null });
+  });
+}
+
+module.exports = { heartbeat, startSession, stopSession, requestStop, reportIdleFault, faultReasons };

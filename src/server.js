@@ -11,6 +11,7 @@ app.use(express.json());
 app.use(cors());
 
 // Gắn các nhóm Routes vào hệ thống tiền tố /api
+app.use('/api/device', require('./routes/deviceRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
 app.use('/api/me', require('./routes/accountRoutes'));
 app.use('/api/auth', require('./routes/authRoutes'));
@@ -27,7 +28,9 @@ app.use('/api/station', rfidRoutes);
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
-  if (error.status === 400) return res.status(400).json({ success: false, message: 'Yêu cầu không hợp lệ' });
+  if ([400, 401, 403, 404, 409].includes(error.status)) {
+    return res.status(error.status).json({ success: false, message: error.type === 'entity.parse.failed' ? 'JSON không hợp lệ' : error.message });
+  }
   console.error('API request failed:', error);
   res.status(500).json({ success: false, message: 'Không thể xử lý yêu cầu' });
 });

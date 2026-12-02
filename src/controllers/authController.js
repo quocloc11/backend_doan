@@ -4,7 +4,7 @@ const authService = require('../services/authService');
 const authController = {
   register: async (req, res) => {
     try {
-      const user = await authService.register(req.body);
+      const user = await authService.register(req.body || {});
       res.status(201).json({
         success: true,
         message: 'Đăng ký tài khoản thành công!',
@@ -19,8 +19,12 @@ const authController = {
   },
 
   login: async (req, res) => {
+    const { email, password } = req.body || {};
+    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
+      return res.status(400).json({ success: false, message: 'Vui lòng nhập email và mật khẩu.' });
+    }
     try {
-      const result = await authService.login(req.body);
+      const result = await authService.login(req.body || {});
       res.status(200).json({
         success: true,
         message: 'Đăng nhập thành công!',

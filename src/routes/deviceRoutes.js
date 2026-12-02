@@ -1,0 +1,51 @@
+const router = require('express').Router();
+const { validId } = require('./sessionData');
+const { heartbeat, startSession, stopSession, reportIdleFault, faultReasons } = require('../services/deviceSessions');
+
+function validSensors(reading) {
+  return ['voltage', 'current', 'temperature']
+    .every(field => reading[field] == null || (typeof reading[field] === 'number' && Number.isFinite(reading[field])));
+}
+
+router.use('/chargers/:chargerId', (req, res, next) => {
+  if (!validId(req.params.chargerId) || Buffer.byteLength(req.params.chargerId) > 120) return res.sendStatus(400);
+  req.deviceToken = /^Bearer (\S+)$/i.exec(req.get('authorization') || '')?.[1];
+  return next();
+});
+
+router.post('/chargers/:chargerId/heartbeat', async (req, res) => {
+  if (typeof req.body?.relayClosed !== 'boolean' || !validSensors(req.body)) return res.status(400).json({ message: 'Cần trạng thái relay.' });
+  res.json({ success: true, data: await heartbeat(req.params.chargerId, req.deviceToken, req.body) });
+});
+
+router.post('/chargers/:chargerId/start', async (req, res) => {
+  const uid = req.body?.rfidUid;
+  if (typeof uid !== 'string' || !/^[A-Z0-9-]{4,64}$/i.test(uid.trim())) {
+    return res.status(400).json({ allowed: false, message: 'Mã RFID không hợp lệ.' });
+  }
+  const data = await startSession(req.params.chargerId, req.deviceToken, uid.trim().toUpperCase());
+  res.status(201).json({ success: true, data });
+});
+
+router.post('/chargers/:chargerId/sessions/:sessionId/stop', async (req, res) => {
+  const { chargerId, sessionId } = req.params;
+  const reading = req.body || {};
+  if (!validId(sessionId) || Buffer.byteLength(sessionId) > 120 || (reading.relayClosed !== false || !validSensors(reading)) ||
+      typeof reading.energyKwh !== 'number' || !Number.isFinite(reading.energyKwh) || reading.energyKwh < 0 ||
+      (!faultReasons.has(reading.reason) && !['user_stop', 'admin_remote'].includes(reading.reason))) {
+    return res.status(400).json({ message: 'Cần xác nhận relay đã ngắt, kWh và lý do dừng hợp lệ.' });
+  }
+  res.json({ success: true, data: await stopSession(chargerId, req.deviceToken, sessionId, reading) });
+});
+
+router.post('/chargers/:chargerId/alerts/:eventId', async (req, res) => {
+  const { chargerId, eventId } = req.params;
+  const reading = req.body || {};
+  if (!/^[a-z0-9_-]{1,80}$/i.test(eventId) || (reading.relayClosed !== false || !validSensors(reading)) || !faultReasons.has(reading.reason)) {
+    return res.status(400).json({ message: 'Sự cố hoặc trạng thái relay không hợp lệ.' });
+  }
+  await reportIdleFault(chargerId, req.deviceToken, eventId, reading);
+  res.json({ success: true });
+});
+
+module.exports = router;
