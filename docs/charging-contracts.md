@@ -70,3 +70,16 @@ Chạy kiểm thử HTTP với Firestore giả lập trong tiến trình bằng 
 - Các phản hồi trạm, trụ và phiên có `updatedAt` theo ISO 8601 hoặc `null` khi nguồn chưa có thời điểm. Giao diện thăm dò mỗi 10 giây và đánh dấu dữ liệu cũ sau một phút.
 - Giám sát phiên đọc các document đã có trong `ChargingSessions`. Các tín hiệu RFID/Start/Stop cũ vẫn dùng hợp đồng trên và chưa tự sinh phiên trong collection mới. Payload Start/Stop cũ thiếu ID trụ, phiên và chủ phiên cần để gắn dữ liệu chắc chắn. Giám sát không gửi lệnh relay hay giới hạn dòng.
 - Giao diện ví tạo QR từ cổng hiện tại và đọc số dư từ backend. Webhook vẫn xử lý như trước. Màn hình sạc giả lập cũ vẫn giữ đường dẫn thanh toán cũ của app. Đối chiếu riêng lệch đường dẫn này với bản triển khai thực tế trước khi hợp nhất luồng thanh toán phiên.
+
+## Báo cáo giao dịch và doanh thu sạc
+
+`GET /api/admin/transaction-report` yêu cầu Bearer JWT và quyền Admin. Có thể gửi `minAmount`, `maxAmount` hoặc cả hai, là số nguyên VND không âm và bao gồm hai đầu mút. API lọc từng giao dịch trước khi tính tổng. Nếu đặt ít nhất một đầu mút, dòng thiếu số tiền bị loại. Nếu không đặt bộ lọc, API vẫn hiển thị các dòng thiếu giá trị.
+
+- Giao dịch sạc mới dùng `transaction_type: charging`. Khi backend xác định được số thực tế đã trừ, `settlement_status: confirmed` và `settled_amount` được ghi cùng cập nhật ví trong một Firestore transaction. Nếu ví chỉ đủ một phần, doanh thu phản ánh số thực tế đã trừ. Phiên tính phí có ví rỗng hoặc thiếu tài khoản không tạo doanh thu xác nhận.
+- Giao dịch nạp ví mới dùng `transaction_type: topup`. Báo cáo tách riêng giá trị yêu cầu nạp theo mệnh giá, bao gồm các yêu cầu đang chờ. Webhook tiếp tục đối soát theo hợp đồng cũ.
+- Dữ liệu cũ được phân loại khi trường nhận diện đủ rõ. Một dòng sạc cũ chỉ có `status: completed` vẫn ở nhóm sạc chưa xác nhận. Dòng không đủ căn cứ hoặc có dấu hiệu mâu thuẫn thuộc nhóm chưa xác định. Báo cáo không tự sửa hoặc xác nhận lại dữ liệu quá khứ.
+- API trả `transactions`, tổng theo `categories`, và doanh thu đã xác nhận trong `byStation`, `byCharger`, từ cùng snapshot. Bản ghi thiếu ID được gom vào nhóm trạm/trụ chưa xác định. Endpoint thanh toán cũ vẫn chỉ có ID trạm, nên các giao dịch đi qua payload đó chưa được gán ID trụ.
+- Khoảng tiền áp dụng lên số đã trừ ví của giao dịch đã xác nhận, giá gốc của giao dịch sạc chưa xác nhận và mệnh giá yêu cầu nạp ví. Biểu đồ và bảng tổng hợp dùng cùng các nhóm doanh thu từ phản hồi API.
+- Báo cáo hiện đọc toàn bộ collection để tương thích dữ liệu cũ. Web tải khi mở báo cáo hoặc khi áp dụng bộ lọc, không thăm dò định kỳ.
+
+Kiểm thử backend bằng `node --test`. Trên Web Admin, mở Thống kê doanh thu, nhập hai đầu mút rồi chọn **Áp dụng**. So sánh các dòng giao dịch, tổng doanh thu và biểu đồ, sau đó chuyển nhóm từ Trạm sang Trụ. Trang Lịch sử giao dịch dùng cùng API và quy tắc lọc.

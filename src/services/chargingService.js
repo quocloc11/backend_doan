@@ -1,4 +1,5 @@
 const timestamp = require('../models/timestamp');
+const { vndAmount } = require('../models/transactionReport');
 const { db } = require('../config/firebase');
 const { FieldValue } = require('firebase-admin/firestore');
 
@@ -17,29 +18,38 @@ const chargingService = {
     const { user_id, station_id, energy_kwh, duration_min, cost, card_id } = data;
     const targetUserId = user_id || "U001";
 
-    // 1. Lưu lịch sử giao dịch
-    const txRef = await db.collection('Transactions').add({
-      user_id: targetUserId,
-      station_id: station_id || "unknown",
-      energy_kwh: energy_kwh || 0,
-      duration_min: duration_min || 1,
-      cost: cost || 0,
-      card_id: card_id || "N/A",
-      status: 'completed',
-      date: FieldValue.serverTimestamp()
-    });
-
-    // 2. Trừ tiền ví của User
+    const txRef = db.collection('Transactions').doc();
     const userRef = db.collection('Users').doc(targetUserId);
-    const userDoc = await userRef.get();
+    await db.runTransaction(async transaction => {
+      const userDoc = await transaction.get(userRef);
+      const record = {
+        transaction_type: 'charging',
+        settlement_status: 'unconfirmed',
+        user_id: targetUserId,
+        station_id: station_id || 'unknown',
+        energy_kwh: energy_kwh || 0,
+        duration_min: duration_min || 1,
+        cost: cost || 0,
+        card_id: card_id || 'N/A',
+        status: 'completed',
+        date: FieldValue.serverTimestamp(),
+      };
 
-    if (userDoc.exists) {
-      const currentBalance = userDoc.data().wallet_balance || 0;
-      const newBalance = Math.max(0, currentBalance - (cost || 0));
-      await userRef.update({ wallet_balance: newBalance });
-    } else {
-      console.warn(`⚠️ Không tìm thấy user với ID: ${targetUserId} trên Firestore`);
-    }
+      if (userDoc.exists) {
+        const currentBalance = userDoc.data().wallet_balance || 0;
+        const newBalance = Math.max(0, currentBalance - (cost || 0));
+        transaction.update(userRef, { wallet_balance: newBalance });
+        const settledAmount = currentBalance - newBalance;
+        const billedAmount = vndAmount(cost);
+        if (billedAmount !== null && vndAmount(currentBalance) !== null &&
+            vndAmount(settledAmount) !== null && (settledAmount > 0 || billedAmount === 0)) {
+          record.settlement_status = 'confirmed';
+          record.settled_amount = settledAmount;
+        }
+      }
+
+      transaction.set(txRef, record);
+    });
 
     return { transactionId: txRef.id, message: 'Thanh toán thành công!' };
   }

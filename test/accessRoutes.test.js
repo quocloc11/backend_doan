@@ -16,7 +16,16 @@ const records = {
   Transactions: {
     t1: { user_id: 'u1', station_id: 'ST1', cost: 3000, date: updatedAt },
     pending: { user_id: 'u1', amount: 20000, status: 'pending', transfer_content: 'NAP TEST01' },
-    t2: { user_id: 'u2', station_id: 'ST1', cost: 5000, date: updatedAt },
+    t2: { user_id: 'u2', station_id: 'ST1', cost: 5000, date: updatedAt, status: 'completed' },
+    r100: { transaction_type: 'charging', settlement_status: 'confirmed', settled_amount: 100, cost: 100, station_id: 'A', charger_id: '01' },
+    r200: { transaction_type: 'charging', settlement_status: 'confirmed', settled_amount: 200, cost: 400, station_id: 'A' },
+    r201: { transaction_type: 'charging', settlement_status: 'confirmed', settled_amount: 201, cost: 201, station_id: 'B', charger_id: '01' },
+    r0: { transaction_type: 'charging', settlement_status: 'confirmed', settled_amount: 0, cost: 0 },
+    legacy: { status: 'completed', cost: 150 },
+    topo: { status: 'success', amount: 175, transfer_content: 'NAP LEGACY' },
+    invalid: { transaction_type: 'charging', settlement_status: 'confirmed', settled_amount: 600, cost: 150 },
+    unknown: { amount: 150 },
+    missing: { status: 'completed' },
   },
   Stations: { ST1: { name: 'Station 1', status: 'Active', total_slots: 2 } },
   ChargingSessions: {
@@ -58,6 +67,17 @@ function collection(name) {
   };
 }
 
+async function runTransaction(callback) {
+  const operations = [];
+  const result = await callback({
+    get: ref => ref.get(),
+    update: (ref, value) => operations.push(() => ref.update(value)),
+    set: (ref, value) => operations.push(() => ref.set(value)),
+  });
+  for (const operation of operations) await operation();
+  return result;
+}
+
 let server;
 let baseUrl;
 const previousSecret = process.env.JWT_SECRET;
@@ -65,7 +85,7 @@ const previousSecret = process.env.JWT_SECRET;
 before(async () => {
   process.env.JWT_SECRET = secret;
   const firebasePath = require.resolve('../src/config/firebase');
-  require.cache[firebasePath] = { id: firebasePath, loaded: true, exports: { db: { collection } } };
+  require.cache[firebasePath] = { id: firebasePath, loaded: true, exports: { db: { collection, runTransaction } } };
   await new Promise((resolve, reject) => {
     const listen = express.application.listen;
     const listener = mock.method(express.application, 'listen', function () {
@@ -151,6 +171,7 @@ test('top-up and RFID linking use the authenticated owner', async () => {
   assert.equal(topup.status, 200);
   assert.equal(writes.at(-1).values.user_id, 'u1');
   assert.equal(writes.at(-1).values.status, 'pending');
+  assert.equal(writes.at(-1).values.transaction_type, 'topup');
   const link = await request('/me/rfid', { auth, method: 'POST', body: { rfidUid: ' new12 ', userId: 'u2' } });
   assert.equal(link.status, 200);
   assert.equal(writes.at(-1).values.user_id, 'u1');
@@ -186,12 +207,64 @@ test('legacy settlement and webhook still perform their existing writes', async 
   });
   assert.equal(stop.status, 200);
   assert.equal((await stop.json()).transactionId, 'generatedId');
-  assert.equal(writes.at(-2).values.status, 'completed');
-  assert.equal(writes.at(-1).values.wallet_balance, 9000);
+  assert.equal(writes.at(-2).values.wallet_balance, 9000);
+  assert.equal(writes.at(-1).values.status, 'completed');
+  assert.equal(writes.at(-1).values.settlement_status, 'confirmed');
+  assert.equal(writes.at(-1).values.settled_amount, 3000);
   const webhook = await request('/payment/webhook', {
     method: 'POST', body: { content: 'NAP TEST01', transferAmount: 20000 },
   });
   assert.equal(webhook.status, 200);
   assert.equal(writes.at(-2).values.status, 'success');
   assert.equal(writes.at(-1).name, 'Users');
+});
+
+test('charging records the amount actually debited and leaves missing wallets unconfirmed', async () => {
+  const options = { method: 'POST', body: { user_id: 'u1', station_id: 'ST1', cost: 15000 } };
+  assert.equal((await request('/stop', options)).status, 200);
+  assert.equal(writes.at(-2).values.wallet_balance, 0);
+  assert.equal(writes.at(-1).values.cost, 15000);
+  assert.equal(writes.at(-1).values.settled_amount, 12000);
+  const writeCount = writes.length;
+  options.body.user_id = 'missing-user';
+  assert.equal((await request('/stop', options)).status, 200);
+  assert.equal(writes.length, writeCount + 1);
+  assert.equal(writes.at(-1).values.settlement_status, 'unconfirmed');
+  assert.equal(writes.at(-1).values.settled_amount, undefined);
+});
+
+test('report is admin-only and aggregates the same inclusive transaction amount range', async () => {
+  assert.equal((await request('/admin/transaction-report')).status, 401);
+  assert.equal((await request('/admin/transaction-report', { auth: token('u1') })).status, 403);
+  const auth = token('admin');
+  const response = await request('/admin/transaction-report?minAmount=100&maxAmount=200', { auth });
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  assert.deepEqual(data.transactions.map(tx => tx.id), ['invalid', 'legacy', 'r100', 'r200', 'topo', 'unknown']);
+  assert.deepEqual(data.categories, {
+    chargingConfirmed: { count: 2, amount: 300 },
+    chargingUnconfirmed: { count: 2, amount: 300 },
+    topup: { count: 1, amount: 175 },
+    unknown: { count: 1, amount: 150 },
+  });
+  assert.deepEqual(data.byStation, [{ stationId: 'A', count: 2, amount: 300 }]);
+  assert.deepEqual(data.byCharger, [
+    { stationId: 'A', chargerId: null, count: 1, amount: 200 },
+    { stationId: 'A', chargerId: '01', count: 1, amount: 100 },
+  ]);
+});
+
+test('report handles absent amounts, zero, one-sided bounds and invalid ranges', async () => {
+  const auth = token('admin');
+  const full = await request('/admin/transaction-report', { auth }).then(response => response.json());
+  assert.equal(full.data.transactions.find(row => row.id === 'missing').amount, null);
+  assert.ok(full.data.byStation.some(row => row.stationId === null && row.count === 1));
+  const zero = await request('/admin/transaction-report?maxAmount=0', { auth }).then(response => response.json());
+  assert.deepEqual(zero.data.transactions.map(item => item.id), ['r0']);
+  const min = await request('/admin/transaction-report?minAmount=200', { auth }).then(response => response.json());
+  assert.equal(min.data.transactions.some(item => item.id === 'r200'), true);
+  assert.equal(min.data.transactions.some(item => item.id === 'r100'), false);
+  for (const query of ['minAmount=-1', 'minAmount=2&maxAmount=1', 'maxAmount=1.5', 'maxAmount=', 'minAmount=1&minAmount=2', 'maxAmount=9007199254740992']) {
+    assert.equal((await request('/admin/transaction-report?' + query, { auth })).status, 400, query);
+  }
 });

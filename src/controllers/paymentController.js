@@ -20,6 +20,7 @@ const paymentController = {
 
       await txRef.set({
         transaction_id: transactionId,
+        transaction_type: 'topup',
         user_id: userId,
         amount: Number(amount),
         payment_method: paymentMethod || 'bank_qr',
