@@ -1,10 +1,16 @@
+const timestamp = require('../models/timestamp');
 const { db } = require('../config/firebase');
 const { FieldValue } = require('firebase-admin/firestore');
 
 const chargingService = {
   getStations: async () => {
     const snapshot = await db.collection('Stations').get();
-    return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    return snapshot.docs.map(doc => {
+      const station = doc.data();
+      const { updatedAt, updated_at, start_time, end_time } = station;
+      const latest = [updatedAt, updated_at, end_time, start_time].map(timestamp).filter(Boolean).sort().at(-1);
+      return { ...station, id: doc.id, updatedAt: latest || null };
+    });
   },
 
   processPayment: async (data) => {

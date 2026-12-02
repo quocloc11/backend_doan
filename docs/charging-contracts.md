@@ -61,3 +61,12 @@ GET /api/chargers?stationId=ST001&status=available
 - HTTP 400 khi filter trống, lặp hoặc sai định dạng. HTTP 500 khi truy vấn thất bại.
 
 Chạy kiểm thử HTTP với Firestore giả lập trong tiến trình bằng `node --test test/chargerRoutes.test.js`.
+
+## API dùng chung cho Web Admin và App
+
+- Web dùng `VITE_API_BASE_URL` và mặc định `http://localhost:5000/api`. App dùng `EXPO_PUBLIC_API_BASE_URL` và giữ địa chỉ LAN mặc định trước đây. Cả hai đăng nhập qua `POST /api/auth/login`. Backend phải có `JWT_SECRET` được cấp qua cấu hình. Tài khoản quản trị cần có `Users.role = admin` do quản trị hệ thống cấp.
+- `GET /api/me`, `GET /api/me/transactions`, `GET /api/me/sessions?stationId=...` và `GET /api/me/sessions/:sessionId` yêu cầu Bearer JWT. Backend lấy danh tính từ token và đọc vai trò hiện tại từ `Users`. Phiên của người khác trả 404. `POST /api/me/rfid` và lệnh tạo QR nạp ví xác định chủ tài khoản từ token.
+- `/api/admin/stations` yêu cầu vai trò Admin. CRUD chỉ chấp nhận các trường danh mục đã khai báo. Relay, trạng thái thiết bị, định danh phần cứng và số chỗ trống không được sửa qua API này. `GET /api/admin/stations/:id/sessions` trả các phiên thuộc trạm cho Admin.
+- Các phản hồi trạm, trụ và phiên có `updatedAt` theo ISO 8601 hoặc `null` khi nguồn chưa có thời điểm. Giao diện thăm dò mỗi 10 giây và đánh dấu dữ liệu cũ sau một phút.
+- Giám sát phiên đọc các document đã có trong `ChargingSessions`. Các tín hiệu RFID/Start/Stop cũ vẫn dùng hợp đồng trên và chưa tự sinh phiên trong collection mới. Payload Start/Stop cũ thiếu ID trụ, phiên và chủ phiên cần để gắn dữ liệu chắc chắn. Giám sát không gửi lệnh relay hay giới hạn dòng.
+- Giao diện ví tạo QR từ cổng hiện tại và đọc số dư từ backend. Webhook vẫn xử lý như trước. Màn hình sạc giả lập cũ vẫn giữ đường dẫn thanh toán cũ của app. Đối chiếu riêng lệch đường dẫn này với bản triển khai thực tế trước khi hợp nhất luồng thanh toán phiên.

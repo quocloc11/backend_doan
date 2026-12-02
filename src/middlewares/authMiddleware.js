@@ -1,49 +1,45 @@
-// src/middlewares/authMiddleware.js
 const jwt = require('jsonwebtoken');
+const { db } = require('../config/firebase');
 
-// 1. Middleware xác thực JWT Token chung (Cho cả User và Admin)
-const verifyToken = (req, res, next) => {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return res.status(401).json({
-        success: false,
-        message: 'Truy cập bị từ chối: Không tìm thấy Token xác thực!'
-      });
-    }
-
-    const token = authHeader.split(' ')[1];
-
-    // Thay 'YOUR_JWT_SECRET' bằng biến môi trường process.JWT_SECRET của anh
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'YOUR_JWT_SECRET');
-
-    // Gắn thông tin user đã giải mã vào request object để các controller dùng tiếp
-    req.user = decoded;
-    next();
-  } catch (error) {
-    return res.status(403).json({
-      success: false,
-      message: 'Token không hợp lệ hoặc đã hết hạn!'
-    });
+function verifyToken(req, res, next) {
+  const token = /^Bearer (\S+)$/i.exec(req.get('authorization') || '')?.[1];
+  if (!token) return res.status(401).json({ success: false, message: 'Cần đăng nhập' });
+  if (!process.env.JWT_SECRET) {
+    return res.status(503).json({ success: false, message: 'Xác thực chưa được cấu hình' });
   }
-};
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    if (typeof decoded.userId !== 'string' || !decoded.userId || decoded.userId.includes('/')) {
+      return res.status(401).json({ success: false, message: 'Phiên đăng nhập không hợp lệ' });
+    }
+    req.user = decoded;
+    return next();
+  } catch {
+    return res.status(401).json({ success: false, message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn' });
+  }
+}
 
-// 2. Middleware phân quyền riêng cho Admin (RBAC)
-const verifyAdmin = (req, res, next) => {
-  // Bắt buộc phải chạy qua verifyToken trước để có req.user
-  verifyToken(req, res, () => {
-    if (req.user && req.user.role === 'admin') {
-      next(); // Cho phép đi tiếp vào Controller của Admin
-    } else {
-      return res.status(403).json({
-        success: false,
-        message: 'Lỗi phân quyền: Bạn không có quyền truy cập khu vực tối mật này của Admin!'
-      });
+function verifyAccount(req, res, next) {
+  return verifyToken(req, res, async () => {
+    try {
+      const account = await db.collection('Users').doc(req.user.userId).get();
+      if (!account.exists) return res.status(401).json({ success: false, message: 'Tài khoản không tồn tại' });
+      req.account = account.data();
+      req.user.role = req.account.role === 'admin' ? 'admin' : 'user';
+      return next();
+    } catch (error) {
+      return next(error);
     }
   });
-};
+}
 
-module.exports = {
-  verifyToken,
-  verifyAdmin,
-};
+function verifyAdmin(req, res, next) {
+  return verifyAccount(req, res, () => {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Cần quyền quản trị' });
+    }
+    return next();
+  });
+}
+
+module.exports = { verifyToken, verifyAccount, verifyAdmin };

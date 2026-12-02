@@ -6,10 +6,11 @@ const paymentController = {
   // 1. Tạo yêu cầu nạp tiền & sinh mã QR (Hỗ trợ VietQR MB Bank & MoMo cá nhân)
   createTopUpUrl: async (req, res) => {
     try {
-      const { amount, paymentMethod, userId } = req.body;
+      const { amount, paymentMethod } = req.body || {};
+      const userId = req.user.userId;
 
-      if (!amount || !userId) {
-        return res.status(400).json({ success: false, message: 'Thiếu thông tin số tiền hoặc người dùng!' });
+      if (!['number', 'string'].includes(typeof amount) || !Number.isSafeInteger(Number(amount)) || Number(amount) <= 0) {
+        return res.status(400).json({ success: false, message: 'Số tiền nạp không hợp lệ!' });
       }
 
       const txRef = db.collection('Transactions').doc();

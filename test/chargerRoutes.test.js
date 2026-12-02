@@ -67,7 +67,7 @@ test('legacy station listing still returns the original fields', async () => {
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
     success: true,
-    data: [{ id: 'ST1', status: 'Active', total_slots: 6 }],
+    data: [{ id: 'ST1', status: 'Active', total_slots: 6, updatedAt: null }],
   });
 });
 
@@ -78,7 +78,7 @@ test('lists every charger by default and only exposes public fields', async () =
   assert.equal(result.success, true);
   assert.equal(result.totalCount, 4);
   assert.equal(result.filteredCount, 4);
-  assert.deepEqual(result.data[0], { id: 'CH1', stationId: 'ST1', code: '01', status: 'available' });
+  assert.deepEqual(result.data[0], { id: 'CH1', stationId: 'ST1', code: '01', status: 'available', updatedAt: null });
 });
 
 test('station-only filter scopes both counts to the station', async () => {
@@ -95,7 +95,7 @@ test('status filter retains the station total when both filters are set', async 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
     success: true,
-    data: [{ id: 'CH1', stationId: 'ST1', code: '01', status: 'available' }],
+    data: [{ id: 'CH1', stationId: 'ST1', code: '01', status: 'available', updatedAt: null }],
     totalCount: 2,
     filteredCount: 1,
   });
@@ -105,7 +105,7 @@ test('status alone keeps the global total and maps missing status to unknown', a
   const response = await fetch(`${baseUrl}?status=unknown`);
   assert.equal(response.status, 200);
   const result = await response.json();
-  assert.deepEqual(result.data, [{ id: 'CH4', stationId: 'ST2', code: '02', status: 'unknown' }]);
+  assert.deepEqual(result.data, [{ id: 'CH4', stationId: 'ST2', code: '02', status: 'unknown', updatedAt: null }]);
   assert.equal(result.totalCount, 4);
   assert.equal(result.filteredCount, 1);
 });

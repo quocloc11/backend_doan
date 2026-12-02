@@ -11,6 +11,8 @@ app.use(express.json());
 app.use(cors());
 
 // Gắn các nhóm Routes vào hệ thống tiền tố /api
+app.use('/api/admin', require('./routes/adminRoutes'));
+app.use('/api/me', require('./routes/accountRoutes'));
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api', require('./routes/chargingRoutes')); // /api/stations và /api/stop
 app.use('/api', require('./routes/chargerRoutes'));
@@ -22,6 +24,13 @@ app.use('/api/payment', paymentRoutes);
 const rfidRoutes = require('./routes/rfidRoutes');
 app.use('/api/station', rfidRoutes);
 // Đường dẫn hoàn chỉnh ESP32 gọi lên sẽ là: http://192.168.1.15:5000/api/station/rfid-scan
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  if (error.status === 400) return res.status(400).json({ success: false, message: 'Yêu cầu không hợp lệ' });
+  console.error('API request failed:', error);
+  res.status(500).json({ success: false, message: 'Không thể xử lý yêu cầu' });
+});
 
 // Khởi động Server
 const PORT = process.env.PORT || 5000;

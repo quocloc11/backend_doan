@@ -1,0 +1,72 @@
+const router = require('express').Router();
+const { db } = require('../config/firebase');
+const { verifyAccount } = require('../middlewares/authMiddleware');
+const { chargingSessionsCollection } = require('../models/chargingSession');
+const { sessionView, validId } = require('./sessionData');
+const timestamp = require('../models/timestamp');
+const { bindRfidForUser } = require('../controllers/rfidController');
+
+router.use(verifyAccount);
+router.get('/', async (req, res) => {
+  const { email, full_name, phone, wallet_balance, rfid_cards, rfidCards } = req.account;
+  const legacyCards = Array.isArray(rfid_cards || rfidCards) ? (rfid_cards || rfidCards) : [];
+  const linkedCards = await db.collection('Rfids').where('user_id', '==', req.user.userId).get();
+  const cards = new Map();
+  for (const card of [...legacyCards, ...linkedCards.docs.map(doc => doc.data())]) {
+    const cardId = card.cardId || card.card_id || card.rfid_uid;
+    if (typeof cardId !== 'string' || !cardId) continue;
+    const key = cardId.toUpperCase();
+    if (!cards.has(key)) cards.set(key, {
+      cardId, isDefault: card.isDefault === true, vehicle_name: card.vehicle_name,
+    });
+  }
+  res.json({ success: true, data: {
+    id: req.user.userId, role: req.user.role, email, full_name, phone,
+    wallet_balance: wallet_balance || 0,
+    rfid_cards: [...cards.values()],
+  } });
+});
+
+router.post('/rfid', (req, res) => {
+  const { rfidUid, vehicleName } = req.body || {};
+  if (typeof rfidUid !== 'string' || !/^[A-Z0-9-]{4,64}$/i.test(rfidUid.trim()) ||
+      (vehicleName !== undefined && (typeof vehicleName !== 'string' || vehicleName.length > 100))) {
+    return res.status(400).json({ success: false, message: 'Thông tin thẻ RFID không hợp lệ' });
+  }
+  return bindRfidForUser(res, {
+    userId: req.user.userId, rfidUid: rfidUid.trim().toUpperCase(), vehicleName: vehicleName?.trim(),
+  });
+});
+
+router.get('/transactions', async (req, res) => {
+  const snapshot = await db.collection('Transactions').where('user_id', '==', req.user.userId).get();
+  const data = snapshot.docs.map(doc => {
+    const tx = doc.data();
+    return {
+      id: doc.id, stationId: tx.station_id, stationName: tx.station_name || tx.station_id,
+      date: timestamp(tx.date || tx.created_at), cost: tx.cost ?? tx.amount ?? 0,
+      energyKwh: tx.energy_kwh ?? 0, durationMin: tx.duration_min ?? 0, cardId: tx.card_id,
+      status: tx.status, type: tx.transfer_content ? 'topup' : 'charging',
+    };
+  }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  res.json({ success: true, data });
+});
+
+router.get('/sessions', async (req, res) => {
+  const { stationId } = req.query;
+  if (stationId !== undefined && !validId(stationId)) {
+    return res.status(400).json({ success: false, message: 'Invalid stationId' });
+  }
+  const snapshot = await chargingSessionsCollection(db).where('userId', '==', req.user.userId).get();
+  const data = snapshot.docs.map(sessionView).filter(session => !stationId || session.stationId === stationId);
+  res.json({ success: true, data });
+});
+
+router.get('/sessions/:sessionId', async (req, res) => {
+  if (!validId(req.params.sessionId)) return res.sendStatus(400);
+  const doc = await chargingSessionsCollection(db).doc(req.params.sessionId).get();
+  if (!doc.exists || doc.data().userId !== req.user.userId) return res.sendStatus(404);
+  res.json({ success: true, data: sessionView(doc) });
+});
+
+module.exports = router;

@@ -3,11 +3,11 @@ const express = require('express');
 const router = express.Router();
 const paymentController = require('../controllers/paymentController');
 const rfidController = require('../controllers/rfidController'); // Import controller RFID vừa tạo
-const { verifyToken } = require('../middlewares/authMiddleware');
+const { verifyAccount, verifyToken } = require('../middlewares/authMiddleware');
 
 // === NHÓM API THANH TOÁN & NẠP VÍ ===
 // API tạo link nạp tiền (Cần đăng nhập)
-router.post('/create-topup-url', verifyToken, paymentController.createTopUpUrl);
+router.post('/create-topup-url', verifyAccount, paymentController.createTopUpUrl);
 
 // API nhận Webhook từ cổng thanh toán (Không cần verify token vì do server ngân hàng gọi tới)
 router.post('/webhook', paymentController.paymentWebhook);

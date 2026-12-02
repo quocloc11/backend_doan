@@ -4,8 +4,6 @@ const { FieldValue } = require('firebase-admin/firestore');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'default_secret_key';
-
 const authService = {
   // 1. Đăng ký tài khoản chuẩn bảo mật
   register: async ({ email, password, full_name, phone }) => {
@@ -71,12 +69,13 @@ const authService = {
     }
 
     // Lấy role từ DB (Nếu tài khoản cũ chưa có role thì mặc định là 'user')
-    const userRole = userData.role || 'user';
+    const userRole = userData.role === 'admin' ? 'admin' : 'user';
+    if (!process.env.JWT_SECRET) throw new Error('Xác thực chưa được cấu hình');
 
     // Tạo JWT Token có chứa cả role để tiện xác thực sau này
     const token = jwt.sign(
       { userId: userId, email: userData.email, role: userRole },
-      JWT_SECRET,
+      process.env.JWT_SECRET,
       { expiresIn: '7d' }
     );
 

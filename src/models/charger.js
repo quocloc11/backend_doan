@@ -1,3 +1,4 @@
+const timestamp = require('./timestamp');
 const CHARGERS_COLLECTION = 'Chargers';
 
 const CHARGER_STATUSES = Object.freeze([
@@ -30,6 +31,7 @@ async function listChargers(db, { stationId, status }) {
       id: doc.id,
       stationId: charger.stationId,
       code: charger.code,
+      updatedAt: timestamp(charger.updatedAt),
       status: CHARGER_STATUSES.includes(charger.status) ? charger.status : 'unknown',
     };
   });

@@ -124,9 +124,13 @@ exports.handleStationStop = async (req, res) => {
 };
 
 // API liên kết thẻ RFID vào tài khoản người dùng
-exports.bindRfidCard = async (req, res) => {
+exports.bindRfidCard = (req, res) => {
+  const { userId, rfidUid } = req.body || {};
+  return bindRfidForUser(res, { userId, rfidUid });
+};
+
+async function bindRfidForUser(res, { userId, rfidUid, vehicleName }) {
   try {
-    const { userId, rfidUid } = req.body;
 
     if (!userId || !rfidUid) {
       return res.status(400).json({ success: false, message: 'Thiếu thông tin UserId hoặc mã UID thẻ!' });
@@ -142,6 +146,7 @@ exports.bindRfidCard = async (req, res) => {
     await db.collection('Rfids').add({
       user_id: userId,
       rfid_uid: rfidUid.toUpperCase(),
+      ...(typeof vehicleName === 'string' && vehicleName ? { vehicle_name: vehicleName } : {}),
       created_at: new Date()
     });
 
@@ -152,4 +157,6 @@ exports.bindRfidCard = async (req, res) => {
     console.error('Lỗi liên kết thẻ RFID:', error);
     return res.status(500).json({ success: false, message: error.message });
   }
-};
+}
+
+exports.bindRfidForUser = bindRfidForUser;

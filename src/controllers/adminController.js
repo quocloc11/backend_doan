@@ -1,71 +1,76 @@
-// src/controllers/adminController.js
-const { db } = require('../config/firebase'); // Hoặc kết nối DB của anh
+const { db } = require('../config/firebase');
+const chargingService = require('../services/chargingService');
+const { validId } = require('../routes/sessionData');
 
-// 1. Lấy toàn bộ danh sách trạm sạc cho Admin quản lý
-const getAllStationsAdmin = async (req, res) => {
-  try {
-    const snapshot = await db.collection('Stations').get();
-    const stations = snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    }));
-    return res.status(200).json({ success: true, data: stations });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+const stationFields = {
+  name: value => typeof value === 'string' && value.trim().length > 0,
+  location: value => typeof value === 'string' && value.trim().length > 0,
+  latitude: value => Number.isFinite(value) && Math.abs(value) <= 90,
+  longitude: value => Number.isFinite(value) && Math.abs(value) <= 180,
+  total_slots: value => Number.isSafeInteger(value) && value >= 0,
+  price_per_kwh: value => Number.isFinite(value) && value > 0,
+};
+
+function stationMetadata(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const entries = Object.entries(body);
+  if (!entries.length || entries.some(([key, value]) =>
+    !Object.hasOwn(stationFields, key) || !stationFields[key](value))) return null;
+  return Object.fromEntries(entries);
+}
+
+async function getAllStationsAdmin(req, res) {
+  res.json({ success: true, data: await chargingService.getStations() });
+}
+
+async function createStation(req, res) {
+  const values = stationMetadata(req.body);
+  if (!values || !['name', 'location', 'latitude', 'longitude'].every(key => Object.hasOwn(values, key))) {
+    return res.status(400).json({ success: false, message: 'Thông tin trạm không hợp lệ' });
   }
-};
 
-// 2. Thêm mới một trạm sạc
-const createStation = async (req, res) => {
-  try {
-    const { name, location, latitude, longitude, total_slots, price_per_kwh } = req.body;
+  const { total_slots = 6, price_per_kwh = 3500 } = values;
+  const now = new Date().toISOString();
+  const station = await db.collection('Stations').add({
+    ...values, total_slots, price_per_kwh, available_slots: total_slots,
+    status: 'Active', created_at: now, updatedAt: now,
+  });
+  return res.status(201).json({ success: true, id: station.id });
+}
 
-    const newStationRef = db.collection('Stations').doc();
-    await newStationRef.set({
-      name,
-      location,
-      latitude: Number(latitude),
-      longitude: Number(longitude),
-      total_slots: Number(total_slots || 6),
-      available_slots: Number(total_slots || 6),
-      price_per_kwh: Number(price_per_kwh || 3500),
-      status: 'Active',
-      created_at: new Date().toISOString()
-    });
-
-    return res.status(201).json({ success: true, message: 'Thêm trạm sạc thành công!', id: newStationRef.id });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+async function updateStation(req, res) {
+  const values = stationMetadata(req.body);
+  if (!validId(req.params.id) || !values) {
+    return res.status(400).json({ success: false, message: 'Thông tin trạm không hợp lệ' });
   }
-};
-
-// 3. Cập nhật thông tin / Trạng thái trạm sạc (Bảo trì / Hoạt động)
-const updateStation = async (req, res) => {
   try {
-    const { id } = req.params;
-    const updateData = req.body;
-
-    await db.collection('Stations').doc(id).update(updateData);
-    return res.status(200).json({ success: true, message: 'Cập nhật trạm sạc thành công!' });
+    await db.collection('Stations').doc(req.params.id).update({ ...values, updatedAt: new Date().toISOString() });
+    return res.json({ success: true });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    if (error.code === 5) return res.sendStatus(404);
+    throw error;
   }
-};
+}
 
-// 4. Xóa trạm sạc
-const deleteStation = async (req, res) => {
-  try {
-    const { id } = req.params;
-    await db.collection('Stations').doc(id).delete();
-    return res.status(200).json({ success: true, message: 'Xóa trạm sạc thành công!' });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-};
+async function deleteStation(req, res) {
+  const id = req.params.id;
+  if (!validId(id)) return res.sendStatus(400);
 
-module.exports = {
-  getAllStationsAdmin,
-  createStation,
-  updateStation,
-  deleteStation,
-};
+  const station = db.collection('Stations').doc(id);
+  const chargers = db.collection('Chargers').where('stationId', '==', id).limit(1);
+  const sessions = db.collection('ChargingSessions').where('stationId', '==', id).limit(1);
+  const status = await db.runTransaction(async transaction => {
+    const doc = await transaction.get(station);
+    if (!doc.exists) return 404;
+    const { hardware_id, status } = doc.data();
+    if (hardware_id || String(status).toLowerCase() === 'charging') return 409;
+    if (!(await transaction.get(chargers)).empty || !(await transaction.get(sessions)).empty) return 409;
+    transaction.delete(station);
+    return 200;
+  });
+  if (status === 409) return res.status(409).json({ success: false, message: 'Trạm có thiết bị hoặc phiên sạc' });
+  if (status === 404) return res.sendStatus(404);
+  return res.json({ success: true });
+}
+
+module.exports = { getAllStationsAdmin, createStation, updateStation, deleteStation };
