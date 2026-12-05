@@ -13,6 +13,19 @@ function amountRange(query) {
   return { minAmount, maxAmount, bounded: query.minAmount !== undefined || query.maxAmount !== undefined };
 }
 
+function dateRange({ fromDate, toDate }) {
+  function boundary(day) {
+    if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+    const utc = new Date(day + 'T00:00:00.000Z');
+    return Number.isFinite(utc.getTime()) && utc.toISOString().slice(0, 10) === day
+      ? utc.getTime() - 7 * 3600000 : null;
+  }
+  const from = fromDate === undefined ? -Infinity : boundary(fromDate);
+  const to = toDate === undefined ? Infinity : boundary(toDate);
+  if (from === null || to === null || from > to) return null;
+  return { from, until: to + 86400000, bounded: fromDate !== undefined || toDate !== undefined };
+}
+
 function reference(value) {
   return typeof value === 'string' && value.trim() && value.trim().toLowerCase() !== 'unknown'
     ? value.trim() : null;
@@ -50,8 +63,9 @@ function normalize(doc) {
   };
 }
 
-function transactionReport(documents, range) {
+function transactionReport(documents, range, dates) {
   const transactions = documents.map(normalize)
+    .filter(tx => !dates?.bounded || (Date.parse(tx.date) >= dates.from && Date.parse(tx.date) < dates.until))
     .filter(tx => tx.amount === null ? !range.bounded : tx.amount >= range.minAmount && tx.amount <= range.maxAmount)
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.id.localeCompare(b.id));
   const categories = {
@@ -87,4 +101,4 @@ function transactionReport(documents, range) {
   };
 }
 
-module.exports = { amountRange, transactionReport, vndAmount };
+module.exports = { amountRange, dateRange, transactionReport, vndAmount };

@@ -5,7 +5,7 @@ const express = require('express');
 const router = express.Router();
 const { db } = require('../config/firebase');
 const { chargingSessionsCollection } = require('../models/chargingSession');
-const { amountRange, transactionReport } = require('../models/transactionReport');
+const { amountRange, dateRange, transactionReport } = require('../models/transactionReport');
 const { validId, sessionView } = require('./sessionData');
 const { verifyAdmin } = require('../middlewares/authMiddleware');
 const { getAllStationsAdmin, createStation, updateStation, deleteStation } = require('../controllers/adminController');
@@ -103,9 +103,11 @@ router.get('/transaction-report', async (req, res) => {
   if (!range) {
     return res.status(400).json({ success: false, message: 'Khoảng tiền phải là số nguyên VND không âm, từ nhỏ đến lớn.' });
   }
+  const dates = dateRange(req.query);
+  if (!dates) return res.status(400).json({ success: false, message: 'Khoảng ngày báo cáo không hợp lệ.' });
   const snapshot = await db.collection('Transactions').get();
   res.set('Cache-Control', 'no-store');
-  return res.json({ success: true, data: transactionReport(snapshot.docs, range) });
+  return res.json({ success: true, data: transactionReport(snapshot.docs, range, dates) });
 });
 
 router.get('/stations', getAllStationsAdmin);
