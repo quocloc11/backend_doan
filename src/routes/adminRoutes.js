@@ -1,3 +1,5 @@
+const { createHash } = require('node:crypto');
+const { energyWindow, energyReport } = require('../models/energyReport');
 // src/routes/adminRoutes.js
 const express = require('express');
 const router = express.Router();
@@ -61,6 +63,39 @@ router.patch('/chargers/:id/maintenance', async (req, res) => {
 router.post('/sessions/:id/remote-stop', async (req, res) => {
   if (!validId(req.params.id)) return res.sendStatus(400);
   res.status(202).json({ success: true, data: await requestStop(req.params.id, req.user.userId) });
+});
+
+router.get('/energy-report', async (req, res) => {
+  const { days = '7', stationId, chargerId } = req.query;
+  if (!['7', '30', '90'].includes(days) || (stationId !== undefined && !validId(stationId)) ||
+      (chargerId !== undefined && (!stationId || !validId(chargerId)))) {
+    return res.status(400).json({ success: false, message: 'Chọn 7, 30 hoặc 90 ngày và chọn trạm trước khi lọc theo trụ.' });
+  }
+  const window = energyWindow(Number(days));
+  const snapshot = await chargingSessionsCollection(db).where('endedAt', '>=', window.from)
+    .where('endedAt', '<=', window.until).get();
+  return res.json({ success: true, data: energyReport(snapshot.docs, window, stationId, chargerId) });
+});
+
+router.post('/stations/:id/chargers', async (req, res) => {
+  const stationId = req.params.id;
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  if (!validId(stationId) || code.length < 1 || code.length > 40) {
+    return res.status(400).json({ success: false, message: 'Nhập mã trụ từ 1 đến 40 ký tự.' });
+  }
+  const id = createHash('sha256').update(JSON.stringify([stationId, code.toLowerCase()])).digest('hex').slice(0, 24);
+  const chargers = db.collection('Chargers');
+  const ref = chargers.doc(id);
+  await db.runTransaction(async tx => {
+    const station = await tx.get(db.collection('Stations').doc(stationId));
+    if (!station.exists) throw Object.assign(new Error('Không tìm thấy trạm.'), { status: 404 });
+    const existing = await tx.get(chargers.where('stationId', '==', stationId));
+    if (existing.docs.some(doc => String(doc.data().code || '').toLowerCase() === code.toLowerCase())) {
+      throw Object.assign(new Error('Mã trụ đã có trong trạm này.'), { status: 409 });
+    }
+    tx.create(ref, { stationId, code, status: 'unknown', updatedAt: new Date() });
+  });
+  return res.status(201).json({ success: true, data: { id, stationId, code } });
 });
 
 router.get('/transaction-report', async (req, res) => {

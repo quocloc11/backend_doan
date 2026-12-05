@@ -58,6 +58,11 @@ function collection(name) {
       id, get: async () => doc(id, data[id]),
       update: async values => writes.push({ name, id, values }),
       set: async values => writes.push({ name, id, values }),
+      create: async values => {
+        const target = records[name] ||= {};
+        assert.equal(target[id], undefined);
+        target[id] = values;
+      },
     };
   }
   return {
@@ -81,6 +86,7 @@ async function runTransaction(callback) {
     get: ref => ref.get(),
     update: (ref, value) => operations.push(() => ref.update(value)),
     set: (ref, value) => operations.push(() => ref.set(value)),
+    create: (ref, value) => operations.push(() => ref.create(value)),
   });
   for (const operation of operations) await operation();
   return result;
@@ -308,4 +314,27 @@ test('device HTTP heartbeat requires its own credentials and v2 rejects legacy b
     assert.equal((await request(legacyPath, { method: 'POST', body: legacyBody })).status, 409);
   }
   assert.equal((await request('/admin/sessions/s1/remote-stop', { method: 'POST', auth: token('u1') })).status, 403);
+});
+
+test('energy and charger administration routes enforce roles and validate filters', async () => {
+  assert.equal((await request('/admin/energy-report')).status, 401);
+  assert.equal((await request('/admin/energy-report', { auth: token('u1') })).status, 403);
+  const auth = token('admin');
+  assert.equal((await request('/admin/energy-report?days=8', { auth })).status, 400);
+  assert.equal((await request('/admin/energy-report?chargerId=CH1', { auth })).status, 400);
+  assert.equal((await request('/admin/stations/ST1/chargers', { auth: token('u1'), method: 'POST', body: { code: 'X' } })).status, 403);
+  assert.equal((await request('/admin/stations/ST1/chargers', { auth, method: 'POST', body: { code: ' ' } })).status, 400);
+});
+
+test('admin registers multiple chargers under one station and rejects duplicate codes', async () => {
+  const auth = token('admin');
+  const add = code => request('/admin/stations/ST1/chargers', { auth, method: 'POST', body: { code } });
+  const first = await add('CAB-01');
+  const second = await add('CAB-02');
+  assert.equal(first.status, 201);
+  assert.equal(second.status, 201);
+  assert.equal((await add('cab-01')).status, 409);
+  const listing = await request('/chargers?stationId=ST1').then(response => response.json());
+  assert.equal(listing.totalCount, 2);
+  assert.ok(listing.data.every(charger => charger.stationId === 'ST1' && charger.status === 'unknown'));
 });

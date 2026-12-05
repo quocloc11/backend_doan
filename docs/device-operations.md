@@ -52,3 +52,10 @@ Gửi `Authorization: Bearer <khóa-thiết-bị>` trên các yêu cầu trên. 
 - Mobile `npm run build` xuất bundle Android/iOS, không sinh APK/IPA.
 
 Firmware cũ giữ đường dẫn và cách vận hành cũ trên trạm chưa chuyển giao thức. Khóa phiên và idempotency áp dụng cho giao thức v2 có `sessionId`. Trạm v2 không đi qua thanh toán Stop cũ. Màn hình mô phỏng legacy trên App giữ đường dẫn thanh toán hiện tại. Các route legacy còn lệch giữa App và backend trong checkout này, nên tránh dùng phiên mô phỏng để thu tiền thật. Webhook cũ và quy tắc báo cáo doanh thu Bước 5 được giữ lại.
+
+## Danh mục trụ và báo cáo vận hành
+
+- Mỗi dòng trong /admin/stations là một trạm. Số trụ được đếm từ Chargers theo stationId. Mở chi tiết trạm để thêm mã trụ và xem phiên của từng trụ. API tạo một hồ sơ trụ ở trạng thái chưa xác định. Việc cấp khóa và ghép ESP32 vẫn theo quy trình đăng ký thiết bị bên trên.
+- Tổng quan đọc GET /api/admin/energy-report với days=7, 30 hoặc 90, tùy chọn stationId và chargerId. Kết quả tính điện năng phiên đã kết thúc có số đo theo ngày kết thúc tại Việt Nam, từ đầu ngày đầu tiên đến hiện tại.
+- /admin/billing chỉ hiển thị doanh thu thực thu của giao dịch sạc đã xác nhận. Bộ lọc tối thiểu và tối đa được áp dụng cho từng giao dịch trước khi cộng tổng. /admin/transactions hiển thị lịch sử gồm nạp ví và các giao dịch chưa xác nhận.
+- Một bản build Vite phục vụ User ở / và Admin ở /admin. Khi triển khai web tĩnh, cấu hình máy chủ trả index.html cho các đường dẫn giao diện để mở trực tiếp /admin và /admin/stations. Bản Expo vẫn phục vụ người dùng trên Android và iOS, dùng chung backend.

@@ -29,7 +29,7 @@ async function createStation(req, res) {
     return res.status(400).json({ success: false, message: 'Thông tin trạm không hợp lệ' });
   }
 
-  const { total_slots = 6, price_per_kwh = 3500 } = values;
+  const { total_slots = 0, price_per_kwh = 3500 } = values;
   const now = new Date().toISOString();
   const station = await db.collection('Stations').add({
     ...values, total_slots, price_per_kwh, available_slots: total_slots,
