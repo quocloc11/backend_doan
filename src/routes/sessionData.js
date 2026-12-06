@@ -1,3 +1,4 @@
+const { paymentView } = require('../services/sessionInvoices');
 const timestamp = require('../models/timestamp');
 
 function validId(value) {
@@ -12,7 +13,11 @@ function sessionView(doc) {
   return {
     id: doc.id, stationId, chargerId, status, startedAt: timestamp(startedAt),
     ...(data.authorizedAt ? { source: 'device', reason: data.reason ?? null,
-      energyKwh: data.energyKwh ?? null, stopRequestedAt: timestamp(data.stopRequestedAt) } : {}),
+      energyKwh: data.energyKwh ?? null, elapsedSec: data.elapsedSec ?? null,
+      powerW: data.powerW ?? null, pricePerKwh: data.pricePerKwh ?? null,
+      cost: data.cost ?? null, chargedAmount: data.chargedAmount ?? null,
+      amountDue: data.amountDue ?? null, paymentStatus: data.paymentStatus ?? null, payment: paymentView(data),
+      stopRequestedAt: timestamp(data.stopRequestedAt) } : {}),
     endedAt: timestamp(endedAt), updatedAt: timestamp(updatedAt),
   };
 }

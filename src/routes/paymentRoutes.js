@@ -1,6 +1,8 @@
 // src/routes/paymentRoutes.js
 const express = require('express');
 const router = express.Router();
+const { confirmInvoice } = require('../services/sessionInvoices');
+router.post('/session-webhook', confirmInvoice);
 const paymentController = require('../controllers/paymentController');
 const rfidController = require('../controllers/rfidController'); // Import controller RFID vừa tạo
 const { verifyAccount, verifyToken } = require('../middlewares/authMiddleware');

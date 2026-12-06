@@ -1,5 +1,6 @@
 const { createHash, timingSafeEqual } = require('node:crypto');
 const { db } = require('../config/firebase');
+const { invoiceConfig } = require('./sessionInvoices');
 const { deviceState } = require('../models/deviceState');
 
 const chargers = db.collection.bind(db, 'Chargers');
@@ -27,14 +28,14 @@ async function registeredCharger(transaction, chargerId, token) {
 }
 
 async function heartbeat(chargerId, token, reading) {
-  const { relayClosed, voltage = null, current = null, temperature = null } = reading;
+  const { relayClosed, voltage = null, current = null, temperature = null, powerW = null, energyKwh = null, elapsedSec = null } = reading;
   return db.runTransaction(async tx => {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
     const now = new Date();
     if (data.monitoringOnly === true) {
       if (data.activeSessionId) fail(409, 'Trụ giám sát đang có phiên do backend quản lý.');
       const status = data.status === 'faulted' ? 'faulted' : relayClosed ? 'charging' : 'available';
-      tx.update(ref, { relayClosed, voltage, current, temperature, lastSeenAt: now, updatedAt: now, status });
+      tx.update(ref, { relayClosed, voltage, current, temperature, powerW, lastSeenAt: now, updatedAt: now, status });
       return { sessionId: null, stopRequested: false };
     }
     const sessionId = data.activeSessionId || null;
@@ -42,18 +43,27 @@ async function heartbeat(chargerId, token, reading) {
     const session = sessionRef ? (await tx.get(sessionRef)).data() : null;
     const status = data.status === 'faulted' ? 'faulted' : data.maintenance ? 'maintenance'
       : sessionId ? 'charging' : relayClosed ? 'faulted' : 'available';
-    if (session?.status === 'active' && relayClosed) {
-      tx.update(sessionRef, { status: 'charging', startedAt: now, updatedAt: now });
+    if (session && relayClosed && ['active', 'charging'].includes(session.status)) {
+      const measurements = { voltage, current, powerW, energyKwh, elapsedSec };
+      tx.update(sessionRef, { ...measurements, updatedAt: now,
+        ...(session.status === 'active' ? { status: 'charging', startedAt: now } : {}) });
     }
-    tx.update(ref, { relayClosed, voltage, current, temperature, lastSeenAt: now, updatedAt: now, status });
+    tx.update(ref, { relayClosed, voltage, current, temperature, powerW, lastSeenAt: now, updatedAt: now, status });
     return { sessionId, stopRequested: Boolean(session?.stopRequestedAt) || status === 'faulted' || (relayClosed && !sessionId) };
   });
 }
 
-async function startSession(chargerId, token, uid) {
+async function startSession(chargerId, token, uid, requestId) {
   const session = sessions().doc();
   return db.runTransaction(async tx => {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
+    if (requestId && data.activeSessionId && data.monitoringOnly !== true) {
+      const current = (await tx.get(sessions().doc(data.activeSessionId))).data();
+      if (current?.requestId === requestId && current.rfidUid === uid && current.status === 'active' &&
+          data.relayClosed === false && !current.stopRequestedAt && !data.maintenance && !deviceState(data).offline) {
+        return { sessionId: data.activeSessionId, allowed: true, pricePerKwh: current.pricePerKwh };
+      }
+    }
     if (data.monitoringOnly === true || data.maintenance || !['available', 'online'].includes(data.status) || data.activeSessionId ||
         deviceState(data).offline || data.relayClosed !== false) {
       fail(409, 'Trụ sạc chưa sẵn sàng hoặc đang bảo trì.');
@@ -77,12 +87,16 @@ async function startSession(chargerId, token, uid) {
       fail(403, 'Số dư ví phải từ 10.000 VND.');
     }
     if ((await tx.get(lock)).exists) fail(409, 'Tài khoản đang có phiên sạc khác.');
+    const existingInvoices = await tx.get(sessions().where('userId', '==', card.user_id));
+    if (existingInvoices.docs.some(doc => doc.data().amountDue > 0)) fail(409, 'Tài khoản còn phiên chưa thanh toán.');
 
+    const paymentMode = process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet';
+    if (paymentMode === 'qr' && !invoiceConfig()) fail(409, 'Trạm chưa cấu hình thanh toán QR.');
     const now = new Date();
     tx.create(lock, { sessionId: session.id });
     tx.create(session, {
       stationId: data.stationId, chargerId, userId: card.user_id, rfidUid: uid,
-      status: 'active', pricePerKwh: price, authorizedAt: now, updatedAt: now,
+      ...(requestId ? { requestId } : {}), status: 'active', pricePerKwh: price, paymentMode, authorizedAt: now, updatedAt: now,
     });
     tx.update(ref, { activeSessionId: session.id, status: 'charging', updatedAt: now });
     return { sessionId: session.id, allowed: true, pricePerKwh: price };
@@ -110,7 +124,12 @@ async function stopSession(chargerId, token, sessionId, reading) {
     const cost = Math.round(reading.energyKwh * session.pricePerKwh);
     if (!Number.isSafeInteger(cost) || cost < 0) fail(400, 'Điện năng hoặc đơn giá không hợp lệ.');
     const balance = user?.wallet_balance;
-    const settledAmount = Number.isSafeInteger(balance) && balance >= 0 ? Math.min(balance, cost) : 0;
+    const qrEnabled = Boolean(invoiceConfig());
+    const directQr = session.paymentMode === 'qr';
+    const settledAmount = !directQr && Number.isSafeInteger(balance) && balance >= 0 ? Math.min(balance, cost) : 0;
+    const amountDue = cost - settledAmount;
+    const paymentStatus = amountDue === 0 ? 'paid' : qrEnabled ? 'pending' : 'due';
+    const paymentCode = 'EV' + sessionId;
     const confirmed = Boolean(user) && (settledAmount > 0 || cost === 0);
 
     const now = new Date();
@@ -118,18 +137,24 @@ async function stopSession(chargerId, token, sessionId, reading) {
     const faulted = faultReasons.has(reason);
     const status = faulted ? 'faulted' : reason === 'admin_remote' ? 'stopped' : 'completed';
 
+    const startTime = session.startedAt && (typeof session.startedAt.toMillis === 'function'
+      ? session.startedAt.toMillis() : new Date(session.startedAt).getTime());
+    const elapsedSec = Number.isSafeInteger(reading.elapsedSec) && reading.elapsedSec >= 0 ? reading.elapsedSec
+      : Number.isFinite(startTime) ? Math.max(0, Math.round((now.getTime() - startTime) / 1000)) : null;
+
     if (settledAmount) tx.update(userRef, { wallet_balance: balance - settledAmount });
     tx.create(paymentRef, {
       transaction_type: 'charging', status: 'completed', session_id: sessionId,
       station_id: session.stationId, charger_id: chargerId, user_id: session.userId,
-      energy_kwh: reading.energyKwh, cost, settled_amount: settledAmount,
+      energy_kwh: reading.energyKwh, ...(elapsedSec == null ? {} : { duration_min: Math.ceil(elapsedSec / 60) }), cost, settled_amount: settledAmount,
       settlement_status: confirmed ? 'confirmed' : 'unconfirmed', date: now,
     });
-    tx.update(sessionRef, { status, reason, energyKwh: reading.energyKwh, chargedAmount: settledAmount, endedAt: now, updatedAt: now });
+    tx.update(sessionRef, { status, reason, energyKwh: reading.energyKwh, elapsedSec, cost, amountDue,
+      paymentStatus, paymentCode, chargedAmount: settledAmount, endedAt: now, updatedAt: now });
     tx.update(ref, {
       status: faulted ? 'faulted' : data.maintenance ? 'maintenance' : 'available',
       activeSessionId: null, relayClosed: false, lastSeenAt: now, updatedAt: now,
-      voltage: reading.voltage ?? null, current: reading.current ?? null, temperature: reading.temperature ?? null,
+      voltage: reading.voltage ?? null, current: reading.current ?? null, temperature: reading.temperature ?? null, powerW: null,
     });
     if (lockData?.sessionId === sessionId) tx.delete(lock);
     if (faulted) {

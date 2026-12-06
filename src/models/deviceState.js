@@ -12,6 +12,7 @@ function deviceState(charger, now = Date.now()) {
     voltage: !offline && Number.isFinite(charger.voltage) ? charger.voltage : null,
     current: !offline && Number.isFinite(charger.current) ? charger.current : null,
     temperature: !offline && Number.isFinite(charger.temperature) ? charger.temperature : null,
+    powerW: !offline && Number.isFinite(charger.powerW) ? charger.powerW : null,
     source: lastSeenAt ? 'device' : 'unknown',
   };
 }

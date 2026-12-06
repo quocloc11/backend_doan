@@ -45,7 +45,8 @@ const int VALID_USER_COUNT = sizeof(VALID_USERS) / sizeof(VALID_USERS[0]);
 enum StopReason {
   STOP_NORMAL = 0,
   STOP_UNPLUGGED = 1,
-  STOP_OVERLOAD = 2
+  STOP_OVERLOAD = 2,
+  STOP_REMOTE = 3
 };
 
 // --- ĐỐI TƯỢNG PHẦN CỨNG & LƯU TRỮ NVS ---
@@ -82,6 +83,27 @@ unsigned long lastRampStepMs = 0;
 float peakCurrentMa = 0.0;
 
 void drawStandbyScreen();
+String sessionId;
+String requestedUser;
+unsigned long requestStartedMs = 0;
+bool waitingAuthorization = false;
+bool waitingSettlement = false;
+float lastMeterVoltage = NAN, lastMeterCurrent = NAN;
+
+bool finalizeBackendSession(const String& id, float energyKwh, const char* reason, unsigned long elapsedSec,
+    float voltage, float current) {
+  StopJob job{};
+  strlcpy(job.sessionId, id.c_str(), sizeof(job.sessionId));
+  strlcpy(job.reason, reason, sizeof(job.reason));
+  job.energyKwh = energyKwh;
+  job.elapsedSec = elapsedSec;
+  job.voltage = voltage;
+  job.current = current;
+  waitingSettlement = true;
+  if (saveStop(job) != sizeof(job)) Serial.println("[session] Khong luu duoc hang doi vao flash");
+  return xQueueOverwrite(stopJobs, &job) == pdTRUE;
+}
+
 
 void setRelay(bool on) {
   digitalWrite(RELAY1_PIN, on ? RELAY_ACTIVE : !RELAY_ACTIVE);
@@ -314,6 +336,26 @@ void drawStopScreen(String user, unsigned long totalSec, StopReason reason) {
   tft.print("Relay da ngat an toan. Quay ve sau 4 giay...");
 }
 
+void beginLocalCharge(const String& userId) {
+  const unsigned long now = millis();
+    isCharging = true;
+    isSimOverload = false;
+    activeUser = userId;
+    chargeStartMs = now;
+    lastMeasureMs = now;
+    lastDisplayMs = now;
+    noLoadStartMs = 0;
+    totalEnergyMWh = 0.0;
+    lastMeterVoltage = lastMeterCurrent = NAN;
+
+    analogWrite(LOAD_PWM_PIN, 255);
+    setRelay(true);
+    drawChargingScreen();
+    updateChargingMetrics(0.0, 0.0, 0.0, 0, false);
+    Serial.printf("[%s][BAT] User: %s -> RELAY DONG, BAT DAU SAC\n",
+                  stationId.c_str(), activeUser.c_str());
+}
+
 void stopChargingSession(StopReason reason) {
   isCharging = false;
   isSimOverload = false;
@@ -323,6 +365,11 @@ void stopChargingSession(StopReason reason) {
   noLoadStartMs = 0;
 
   unsigned long totalSec = (millis() - chargeStartMs) / 1000;
+  if (ENABLE_BACKEND_SESSIONS && sessionId.length()) {
+    const char* stopReason = reason == STOP_OVERLOAD ? "overcurrent" : reason == STOP_REMOTE ? "admin_remote" : "user_stop";
+    finalizeBackendSession(sessionId, totalEnergyMWh / 1000000.0f, stopReason, totalSec, lastMeterVoltage, lastMeterCurrent);
+    sessionId = "";
+  }
   if (reason == STOP_OVERLOAD) {
     Serial.printf("[%s][QUA TAI] User: %s | Dinh: %.1f mA -> NGAT RELAY!\n",
                   stationId.c_str(), activeUser.c_str(), peakCurrentMa);
@@ -373,6 +420,16 @@ void setup() {
 
   drawStandbyScreen();
   startTelemetry();
+  if (ENABLE_BACKEND_SESSIONS && stopJobs) {
+    StopJob pending{};
+    waitingSettlement = xQueuePeek(stopJobs, &pending, 0) == pdTRUE;
+    if (!waitingSettlement && sessionStore.getString("activeId", "").length()) {
+      // Preserve the unfinished ID for inspection. Meter totals from an
+      // interrupted boot cannot be reconstructed reliably.
+      waitingSettlement = true;
+      Serial.println("[session] Phien bi gian doan sau khi khoi dong; can doi soat.");
+    }
+  }
 }
 
 void loop() {
@@ -393,7 +450,7 @@ void loop() {
   }
 
   // 1. BẤM NÚT TEST QUÁ TẢI (CHỈ NHẬN KHI ĐANG CẮM SẠC)
-  if (isOverloadBtnPressed()) {
+  if (!ENABLE_BACKEND_SESSIONS && isOverloadBtnPressed()) {
     if (isCharging && !isSimOverload) {
       isSimOverload = true;
       overloadStartMs = now;
@@ -454,6 +511,8 @@ void loop() {
       busV = ina1.getBusVoltage_V();
       currentMa = ina1.getCurrent_mA();
       powerMw = ina1.getPower_mW();
+      lastMeterVoltage = busV;
+      lastMeterCurrent = currentMa / 1000.0f;
 
       if (powerMw > 0.0) totalEnergyMWh += powerMw * dtHours;
 
@@ -479,7 +538,8 @@ void loop() {
       }
     }
 
-    if (inaOk) queueTelemetry(true, busV, currentMa / 1000.0f);
+    if (inaOk) queueTelemetry(true, busV, currentMa / 1000.0f, powerMw / 1000.0f,
+      totalEnergyMWh / 1000000.0f, (now - chargeStartMs) / 1000);
     else queueTelemetry(true);
 
     if (now - lastDisplayMs >= 500) {
@@ -489,33 +549,72 @@ void loop() {
     }
   }
 
+  if (ENABLE_BACKEND_SESSIONS && startReplies) {
+    StopJob completed{};
+    if (xQueueReceive(stopReplies, &completed, 0) == pdTRUE) {
+      sessionStore.remove("activeId");
+      sessionStore.remove("pendingStop");
+      waitingSettlement = false;
+    }
+    StartReply command{};
+    if (xQueueReceive(remoteStops, &command, 0) == pdTRUE && sessionId == command.sessionId && isCharging) {
+      stopChargingSession(STOP_REMOTE);
+      return;
+    }
+    StartReply reply{};
+    if (xQueueReceive(startReplies, &reply, 0) == pdTRUE) {
+      waitingAuthorization = false;
+      if (reply.sessionId[0]) {
+        if (millis() - requestStartedMs <= 15000 && inaOk && !isCharging &&
+            sessionStore.putString("activeId", reply.sessionId) == strlen(reply.sessionId)) {
+          sessionId = reply.sessionId;
+          beginLocalCharge(requestedUser);
+        } else {
+          // A late authorization must not energize the relay.
+          finalizeBackendSession(reply.sessionId, 0, "user_stop", 0, NAN, NAN);
+        }
+      } else {
+        showNoticeBar("BACKEND TU CHOI SAC", ILI9341_RED);
+      }
+    }
+  }
+
   // 4. ĐỌC THẺ RFID (CHỐNG ĐỌC LẶP 1.5 GIÂY)
   if (now - lastScanMs < 1500) return;
   if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) return;
 
   lastScanMs = now;
   bool readOk = false;
-  String userId = readUserIdFromBlock4(readOk);
+  String userId;
+  if (ENABLE_BACKEND_SESSIONS) {
+    char uid[21]{};
+    for (byte i = 0; i < rfid.uid.size && i < 10; i++) {
+      snprintf(uid + i * 2, 3, "%02X", rfid.uid.uidByte[i]);
+    }
+    userId = uid;
+    readOk = userId.length() >= 4;
+    Serial.println("[rfid-uid] " + userId);
+  } else {
+    userId = readUserIdFromBlock4(readOk);
+  }
 
-  if (!readOk || !isRegisteredUser(userId)) {
+  if (!readOk || (!ENABLE_BACKEND_SESSIONS && !isRegisteredUser(userId))) {
     showNoticeBar("THE KHONG HOP LE!", ILI9341_RED);
   }
   else if (!isCharging) {
-    isCharging = true;
-    isSimOverload = false;
-    activeUser = userId;
-    chargeStartMs = now;
-    lastMeasureMs = now;
-    lastDisplayMs = now;
-    noLoadStartMs = 0;
-    totalEnergyMWh = 0.0;
+    if (!ENABLE_BACKEND_SESSIONS) {
+      beginLocalCharge(userId);
+    } else if (!waitingAuthorization && !waitingSettlement && inaOk && startJobs) {
+      StartJob job{};
+      strlcpy(job.uid, userId.c_str(), sizeof(job.uid));
+      snprintf(job.requestId, sizeof(job.requestId), "%08lX%08lX",
+        (unsigned long)esp_random(), (unsigned long)esp_random());
+      requestedUser = userId;
+      requestStartedMs = millis();
+      waitingAuthorization = xQueueSend(startJobs, &job, 0) == pdTRUE;
+      if (waitingAuthorization) showNoticeBar("DANG XAC THUC...", ILI9341_CYAN);
+    }
 
-    analogWrite(LOAD_PWM_PIN, 255);
-    setRelay(true);
-    drawChargingScreen();
-    updateChargingMetrics(0.0, 0.0, 0.0, 0, false);
-    Serial.printf("[%s][BAT] User: %s -> RELAY DONG, BAT DAU SAC\n",
-                  stationId.c_str(), activeUser.c_str());
   }
   else {
     if (userId.equals(activeUser)) {

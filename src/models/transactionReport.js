@@ -58,7 +58,7 @@ function normalize(doc) {
     id: doc.id, category, amount,
     stationId: reference(tx.station_id ?? tx.stationId),
     chargerId: reference(tx.charger_id ?? tx.chargerId),
-    date: timestamp(tx.date ?? tx.created_at),
+    date: timestamp(tx.payment_confirmed_at ?? tx.date ?? tx.created_at),
     status: typeof tx.status === 'string' ? tx.status : null,
   };
 }

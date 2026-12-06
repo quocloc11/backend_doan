@@ -142,3 +142,46 @@ test('monitoring-only hardware can report local relay and INA219 without opening
   await heartbeat('first', secret, { relayClosed: false, voltage: 4, current: 0 });
   await assert.rejects(startSession('first', secret, 'CARD01'), /chưa sẵn sàng/);
 });
+
+test('direct QR closes the measured session without wallet debit until the authorized callback', async () => {
+  const keys = ['EV_QR_BANK', 'EV_QR_ACCOUNT', 'EV_QR_WEBHOOK_TOKEN', 'EV_SESSION_PAYMENT_MODE'];
+  const originals = keys.map(key => process.env[key]);
+  const callbackToken = 'demo-token-that-is-at-least-32-characters';
+  Object.assign(process.env, { EV_QR_BANK: 'MB', EV_QR_ACCOUNT: '123456789', EV_QR_WEBHOOK_TOKEN: callbackToken, EV_SESSION_PAYMENT_MODE: 'qr' });
+  try {
+    const { paymentView, confirmInvoice } = require('../src/services/sessionInvoices');
+    const id = (await startSession('first', secret, 'CARD01', 'request-test-01')).sessionId;
+    assert.equal((await startSession('first', secret, 'CARD01', 'request-test-01')).sessionId, id);
+    await heartbeat('first', secret, { relayClosed: true, powerW: 50, energyKwh: 0.2, elapsedSec: 20 });
+    assert.equal(documents.ChargingSessions[id].powerW, 50);
+    await stopSession('first', secret, id, { relayClosed: false, energyKwh: 0.5, reason: 'user_stop' });
+    const session = documents.ChargingSessions[id];
+    assert.equal(session.paymentStatus, 'pending');
+    assert.equal(session.amountDue, 2000);
+    assert.equal(documents.Users.user.wallet_balance, 20000);
+    assert.equal(documents.Transactions['device-' + id].settlement_status, 'unconfirmed');
+    await assert.rejects(startSession('second', secret, 'CARD01'), /chưa thanh toán/);
+    assert.match(paymentView(session).qrUrl, /amount=2000/);
+
+    async function callback(authorization, fields = {}) {
+      let code;
+      const res = { status(value) { code = value; return this; }, json() { return code; } };
+      return confirmInvoice({ get: () => authorization, body: { code: session.paymentCode, amount: 2000, reference: 'test-ref', ...fields } }, res);
+    }
+    assert.equal(await callback(''), 401);
+    assert.equal(await callback('Bearer ' + callbackToken, { amount: 100 }), 409);
+    assert.equal(await callback('Bearer ' + callbackToken), 200);
+    assert.equal(await callback('Bearer ' + callbackToken), 200);
+    assert.equal(await callback('Bearer ' + callbackToken, { reference: 'different-ref' }), 409);
+    assert.equal(documents.ChargingSessions[id].amountDue, 0);
+    assert.equal(documents.ChargingSessions[id].chargedAmount, 2000);
+    assert.equal(paymentView(documents.ChargingSessions[id]), null);
+    assert.equal(documents.Users.user.wallet_balance, 20000);
+    assert.equal(Object.keys(documents.PaymentReceipts).length, 1);
+  } finally {
+    for (const [index, key] of keys.entries()) {
+      if (originals[index] === undefined) delete process.env[key];
+      else process.env[key] = originals[index];
+    }
+  }
+});

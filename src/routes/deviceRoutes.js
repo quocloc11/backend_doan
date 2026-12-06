@@ -3,7 +3,7 @@ const { validId } = require('./sessionData');
 const { heartbeat, startSession, stopSession, reportIdleFault, faultReasons } = require('../services/deviceSessions');
 
 function validSensors(reading) {
-  return ['voltage', 'current', 'temperature']
+  return ['voltage', 'current', 'temperature', 'powerW', 'energyKwh', 'elapsedSec']
     .every(field => reading[field] == null || (typeof reading[field] === 'number' && Number.isFinite(reading[field])));
 }
 
@@ -23,7 +23,11 @@ router.post('/chargers/:chargerId/start', async (req, res) => {
   if (typeof uid !== 'string' || !/^[A-Z0-9-]{4,64}$/i.test(uid.trim())) {
     return res.status(400).json({ allowed: false, message: 'Mã RFID không hợp lệ.' });
   }
-  const data = await startSession(req.params.chargerId, req.deviceToken, uid.trim().toUpperCase());
+  const { requestId } = req.body;
+  if (requestId !== undefined && (typeof requestId !== 'string' || !/^[a-z0-9-]{8,64}$/i.test(requestId))) {
+    return res.status(400).json({ allowed: false, message: 'Mã yêu cầu phiên không hợp lệ.' });
+  }
+  const data = await startSession(req.params.chargerId, req.deviceToken, uid.trim().toUpperCase(), requestId);
   res.status(201).json({ success: true, data });
 });
 
