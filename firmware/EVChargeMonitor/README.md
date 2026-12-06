@@ -21,3 +21,9 @@ Mặc định ESP32 vẫn chạy giám sát theo các bước trên. Để thử
 5. Backend đọc `EV_QR_BANK`, `EV_QR_ACCOUNT` và `EV_QR_WEBHOOK_TOKEN` (ít nhất 32 ký tự). QR VietQR chỉ cung cấp thông tin chuyển khoản. Gateway đáng tin cậy của bạn phải xác thực thông báo ngân hàng và gọi `POST /api/payment/session-webhook` kèm Bearer token và JSON `{ "code": "<nội dung QR>", "amount": 2000, "reference": "<mã giao dịch ngân hàng>" }`. Số tiền phải bằng khoản còn lại. Webhook từ gateway này cần cấu hình/tích hợp riêng, khác webhook nạp ví hiện hành. Dùng môi trường thử nghiệm trước, không ghi token vào Git. Doanh thu chỉ cộng số tiền đã thực thu; khi webhook xác nhận, App tự bỏ QR ở lần cập nhật tiếp theo.
 
 Admin > Giám sát tải sạc đọc công suất các trụ có dữ liệu mới. Chức năng này quan sát tải hiện tại; chưa phát lệnh phân tải cho thiết bị.
+
+## Hóa đơn sau khi dừng sạc
+
+Khi phiên RFID v2 dừng, ESP32 ngắt relay tại chỗ rồi gửi kết quả về backend. Trong lúc chưa có phản hồi màn hình báo đang chốt. Khi backend trả hóa đơn, TFT hiện thời gian, kWh, tổng phí, đã thu và số còn phải trả. Nếu còn phải trả, TFT hiện mã đối soát và hướng dẫn mở App để quét QR. Trong thời gian hiển thị hóa đơn, trụ hỏi lại trạng thái xác nhận qua API chỉ dành cho chính trụ đó. Nếu đã xác nhận, TFT hiện đã thanh toán. QR hiển thị trên App, còn TFT hiển thị số tiền và mã.
+
+Xem lại hóa đơn bất cứ lúc nào trong App > Lịch sử sạc. Tiền trừ ví và tiền QR có ngày thực thu riêng trong Firestore. Doanh thu lọc theo giờ Việt Nam và chỉ cộng phần thực thu nằm trong kỳ. Kết quả bằng 0 đồng được hiển thị là không phát sinh phí. Thử thu tiền bằng fixture trên Emulator trước khi kết nối gateway thật.

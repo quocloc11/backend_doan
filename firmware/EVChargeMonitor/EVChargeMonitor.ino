@@ -88,6 +88,8 @@ String requestedUser;
 unsigned long requestStartedMs = 0;
 bool waitingAuthorization = false;
 bool waitingSettlement = false;
+Receipt displayedReceipt{};
+unsigned long receiptShownAt = 0;
 float lastMeterVoltage = NAN, lastMeterCurrent = NAN;
 
 bool finalizeBackendSession(const String& id, float energyKwh, const char* reason, unsigned long elapsedSec,
@@ -333,11 +335,47 @@ void drawStopScreen(String user, unsigned long totalSec, StopReason reason) {
   tft.setTextColor(ILI9341_CYAN);
   tft.setTextSize(1);
   tft.setCursor(20, 205);
-  tft.print("Relay da ngat an toan. Quay ve sau 4 giay...");
+  tft.print(ENABLE_BACKEND_SESSIONS && waitingSettlement
+    ? "Relay da ngat. Dang cho backend chot phien."
+    : "Relay da ngat. Quay ve sau 4 giay...");
+}
+
+void drawReceiptScreen(const Receipt& receipt) {
+  tft.fillScreen(ILI9341_BLACK);
+  tft.fillRect(0, 0, 320, 35, ILI9341_NAVY);
+  tft.setTextColor(ILI9341_WHITE);
+  tft.setTextSize(2);
+  tft.setCursor(12, 10);
+  tft.print("HOA DON PHIEN SAC");
+  tft.setCursor(12, 50);
+  tft.printf("Thoi gian: %lu:%02lu", receipt.elapsedSec / 60, receipt.elapsedSec % 60);
+  tft.setCursor(12, 77);
+  tft.printf("Dien: %.6f kWh", receipt.energyKwh);
+  tft.setCursor(12, 104);
+  tft.printf("Tong phi: %lld d", (long long)receipt.totalVnd);
+  tft.setCursor(12, 131);
+  tft.printf("Da thu: %lld d", (long long)receipt.collectedVnd);
+  tft.setCursor(12, 158);
+  tft.setTextColor(receipt.dueVnd > 0 ? ILI9341_YELLOW : ILI9341_GREEN);
+  if (receipt.dueVnd > 0) tft.printf("Con lai: %lld d", (long long)receipt.dueVnd);
+  else if (receipt.totalVnd == 0) tft.print("Khong phat sinh phi");
+  else if (strcmp(receipt.paymentStatus, "paid") == 0) tft.print("DA THANH TOAN");
+  else tft.print("Kiem tra trong App");
+  if (receipt.dueVnd > 0) {
+    tft.setTextSize(1);
+    tft.setCursor(12, 190);
+    tft.print("Mo App > Hoa don phien sac de thanh toan");
+    if (receipt.paymentCode[0]) {
+      tft.setCursor(12, 211);
+      tft.printf("Ma: %s", receipt.paymentCode);
+    }
+  }
 }
 
 void beginLocalCharge(const String& userId) {
   const unsigned long now = millis();
+  displayedReceipt.valid = false;
+  if (ENABLE_BACKEND_SESSIONS && receiptQueries) xQueueReset(receiptQueries);
     isCharging = true;
     isSimOverload = false;
     activeUser = userId;
@@ -383,6 +421,7 @@ void stopChargingSession(StopReason reason) {
 
   drawStopScreen(activeUser, totalSec, reason);
   activeUser = "";
+  if (ENABLE_BACKEND_SESSIONS && waitingSettlement) return;
   delay(4000);
   drawStandbyScreen();
 }
@@ -550,11 +589,35 @@ void loop() {
   }
 
   if (ENABLE_BACKEND_SESSIONS && startReplies) {
-    StopJob completed{};
+    Receipt completed{};
     if (xQueueReceive(stopReplies, &completed, 0) == pdTRUE) {
       sessionStore.remove("activeId");
       sessionStore.remove("pendingStop");
       waitingSettlement = false;
+      if (completed.valid) {
+        displayedReceipt = completed;
+        receiptShownAt = millis();
+        drawReceiptScreen(displayedReceipt);
+        if (completed.dueVnd > 0) xQueueOverwrite(receiptQueries, &completed);
+      } else {
+        drawStandbyScreen();
+        showNoticeBar("XEM HOA DON TREN APP", ILI9341_CYAN);
+      }
+    }
+    Receipt updated{};
+    if (xQueueReceive(receiptUpdates, &updated, 0) == pdTRUE && displayedReceipt.valid && !isCharging &&
+        strcmp(updated.sessionId, displayedReceipt.sessionId) == 0) {
+      displayedReceipt = updated;
+      receiptShownAt = millis();
+      drawReceiptScreen(displayedReceipt);
+      if (updated.dueVnd == 0) xQueueReset(receiptQueries);
+      else xQueueOverwrite(receiptQueries, &updated);
+    }
+    const unsigned long receiptPeriod = displayedReceipt.dueVnd > 0 ? 60000UL : 20000UL;
+    if (displayedReceipt.valid && millis() - receiptShownAt >= receiptPeriod) {
+      displayedReceipt.valid = false;
+      xQueueReset(receiptQueries);
+      drawStandbyScreen();
     }
     StartReply command{};
     if (xQueueReceive(remoteStops, &command, 0) == pdTRUE && sessionId == command.sessionId && isCharging) {

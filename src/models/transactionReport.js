@@ -31,7 +31,11 @@ function reference(value) {
     ? value.trim() : null;
 }
 
-function normalize(doc) {
+function withinDate(date, dates) {
+  return !dates?.bounded || (Date.parse(date) >= dates.from && Date.parse(date) < dates.until);
+}
+
+function normalize(doc, dates) {
   const tx = doc.data();
   const billed = vndAmount(tx.cost);
   const requested = vndAmount(tx.amount);
@@ -54,18 +58,30 @@ function normalize(doc) {
     amount = requested;
   }
 
+  let date = timestamp(tx.payment_confirmed_at ?? tx.date ?? tx.created_at);
+  if (category === 'chargingConfirmed' && dates?.bounded && tx.collections) {
+    const postings = Object.values(tx.collections).filter(posting => vndAmount(posting?.amount) > 0)
+      .map(posting => ({ amount: vndAmount(posting.amount), date: timestamp(posting.date) }));
+    if (postings.length && postings.reduce((sum, posting) => sum + posting.amount, 0) === settled) {
+      const inRange = postings.filter(posting => withinDate(posting.date, dates));
+      if (!inRange.length) return null;
+      amount = inRange.reduce((sum, posting) => sum + posting.amount, 0);
+      date = inRange.map(posting => posting.date).sort().at(-1);
+    }
+  }
+
   return {
     id: doc.id, category, amount,
     stationId: reference(tx.station_id ?? tx.stationId),
     chargerId: reference(tx.charger_id ?? tx.chargerId),
-    date: timestamp(tx.payment_confirmed_at ?? tx.date ?? tx.created_at),
+    date,
     status: typeof tx.status === 'string' ? tx.status : null,
   };
 }
 
 function transactionReport(documents, range, dates) {
-  const transactions = documents.map(normalize)
-    .filter(tx => !dates?.bounded || (Date.parse(tx.date) >= dates.from && Date.parse(tx.date) < dates.until))
+  const transactions = documents.map(doc => normalize(doc, dates))
+    .filter(tx => tx && withinDate(tx.date, dates))
     .filter(tx => tx.amount === null ? !range.bounded : tx.amount >= range.minAmount && tx.amount <= range.maxAmount)
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.id.localeCompare(b.id));
   const categories = {

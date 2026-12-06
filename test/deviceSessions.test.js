@@ -11,7 +11,7 @@ function snapshot(id, data) {
 }
 function collection(name) {
   return {
-    doc(id = String(++nextId)) { return { name, id }; },
+    doc(id = String(++nextId)) { return { name, id, async get() { return read(this); } }; },
     where(field, operator, value) {
       assert.equal(operator, '==');
       return { name, field, value, async get() { return read(this); } };
@@ -154,7 +154,17 @@ test('direct QR closes the measured session without wallet debit until the autho
     assert.equal((await startSession('first', secret, 'CARD01', 'request-test-01')).sessionId, id);
     await heartbeat('first', secret, { relayClosed: true, powerW: 50, energyKwh: 0.2, elapsedSec: 20 });
     assert.equal(documents.ChargingSessions[id].powerW, 50);
-    await stopSession('first', secret, id, { relayClosed: false, energyKwh: 0.5, reason: 'user_stop' });
+    const { deviceReceipt } = require('../src/services/deviceSessions');
+    const stop = { relayClosed: false, energyKwh: 0.5, elapsedSec: 90, reason: 'user_stop' };
+    const closed = await stopSession('first', secret, id, stop);
+    assert.equal(closed.receipt.totalVnd, 2000);
+    assert.equal(closed.receipt.elapsedSec, 90);
+    assert.equal(closed.receipt.energyKwh, 0.5);
+    assert.equal(closed.receipt.collectedVnd, 0);
+    assert.equal(closed.receipt.dueVnd, 2000);
+    await assert.rejects(deviceReceipt('second', secret, id), /Không tìm thấy/);
+    await assert.rejects(deviceReceipt('first', 'wrong', id), /xác thực/);
+    assert.deepEqual(await deviceReceipt('first', secret, id), closed);
     const session = documents.ChargingSessions[id];
     assert.equal(session.paymentStatus, 'pending');
     assert.equal(session.amountDue, 2000);
@@ -175,6 +185,12 @@ test('direct QR closes the measured session without wallet debit until the autho
     assert.equal(await callback('Bearer ' + callbackToken, { reference: 'different-ref' }), 409);
     assert.equal(documents.ChargingSessions[id].amountDue, 0);
     assert.equal(documents.ChargingSessions[id].chargedAmount, 2000);
+    const paid = await deviceReceipt('first', secret, id);
+    assert.equal(paid.receipt.collectedVnd, 2000);
+    assert.equal(paid.receipt.dueVnd, 0);
+    assert.equal(paid.receipt.paymentStatus, 'paid');
+    assert.ok(paid.receipt.paidAt);
+    assert.deepEqual(await stopSession('first', secret, id, stop), paid);
     assert.equal(paymentView(documents.ChargingSessions[id]), null);
     assert.equal(documents.Users.user.wallet_balance, 20000);
     assert.equal(Object.keys(documents.PaymentReceipts).length, 1);

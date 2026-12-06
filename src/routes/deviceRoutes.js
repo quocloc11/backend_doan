@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const { validId } = require('./sessionData');
-const { heartbeat, startSession, stopSession, reportIdleFault, faultReasons } = require('../services/deviceSessions');
+const { deviceReceipt, heartbeat, startSession, stopSession, reportIdleFault, faultReasons } = require('../services/deviceSessions');
 
 function validSensors(reading) {
   return ['voltage', 'current', 'temperature', 'powerW', 'energyKwh', 'elapsedSec']
@@ -40,6 +40,13 @@ router.post('/chargers/:chargerId/sessions/:sessionId/stop', async (req, res) =>
     return res.status(400).json({ message: 'Cần xác nhận relay đã ngắt, kWh và lý do dừng hợp lệ.' });
   }
   res.json({ success: true, data: await stopSession(chargerId, req.deviceToken, sessionId, reading) });
+});
+
+router.get('/chargers/:chargerId/sessions/:sessionId/receipt', async (req, res) => {
+  const { chargerId, sessionId } = req.params;
+  if (!validId(sessionId)) return res.sendStatus(400);
+  res.set('Cache-Control', 'no-store');
+  return res.json({ success: true, data: await deviceReceipt(chargerId, req.deviceToken, sessionId) });
 });
 
 router.post('/chargers/:chargerId/alerts/:eventId', async (req, res) => {

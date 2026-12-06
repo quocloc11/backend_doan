@@ -44,8 +44,13 @@ async function confirmInvoice(req, res) {
     if (!['pending', 'due'].includes(session.paymentStatus) || session.amountDue !== amount) return 409;
     const now = new Date();
     tx.create(receiptRef, { sessionId, amount, reference, createdAt: now });
-    tx.update(sessionRef, { paymentStatus: 'paid', amountDue: 0, chargedAmount: payment.settled_amount + amount, updatedAt: now });
-    tx.update(paymentRef, { settled_amount: payment.settled_amount + amount, settlement_status: 'confirmed', payment_reference: reference, payment_confirmed_at: now });
+    tx.update(sessionRef, { paymentStatus: 'paid', amountDue: 0, chargedAmount: payment.settled_amount + amount, paidAt: now, updatedAt: now });
+    tx.update(paymentRef, { settled_amount: payment.settled_amount + amount, settlement_status: 'confirmed', payment_reference: reference, payment_confirmed_at: now,
+      collections: {
+        wallet: payment.collections?.wallet ?? (payment.settled_amount > 0 ? { amount: payment.settled_amount, date: payment.date } : null),
+        qr: { amount, date: now },
+      },
+    });
     return 200;
   });
   return res.status(status).json({ success: status === 200 });

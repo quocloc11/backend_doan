@@ -1,5 +1,6 @@
 const { createHash, timingSafeEqual } = require('node:crypto');
 const { db } = require('../config/firebase');
+const { sessionReceipt } = require('../models/sessionReceipt');
 const { invoiceConfig } = require('./sessionInvoices');
 const { deviceState } = require('../models/deviceState');
 
@@ -106,6 +107,20 @@ async function startSession(chargerId, token, uid, requestId) {
 const faultReasons = new Set(['overcurrent', 'overtemperature', 'emergency']);
 const finalStates = new Set(['completed', 'stopped', 'faulted', 'interrupted']);
 
+function stopResponse(sessionId, session) {
+  return { sessionId, status: session.status, chargedAmount: session.chargedAmount ?? null,
+    receipt: sessionReceipt(sessionId, session) };
+}
+
+async function deviceReceipt(chargerId, token, sessionId) {
+  const charger = (await chargers().doc(chargerId).get()).data();
+  verifyDevice(charger, token);
+  const session = (await sessions().doc(sessionId).get()).data();
+  if (!session || session.chargerId !== chargerId) fail(404, 'Không tìm thấy phiên sạc.');
+  if (!finalStates.has(session.status)) fail(409, 'Phiên sạc chưa kết thúc.');
+  return stopResponse(sessionId, session);
+}
+
 async function stopSession(chargerId, token, sessionId, reading) {
   const sessionRef = sessions().doc(sessionId);
   const paymentRef = db.collection('Transactions').doc('device-' + sessionId);
@@ -113,7 +128,7 @@ async function stopSession(chargerId, token, sessionId, reading) {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
     const session = (await tx.get(sessionRef)).data();
     if (!session || session.chargerId !== chargerId) fail(404, 'Không tìm thấy phiên sạc.');
-    if (finalStates.has(session.status)) return { sessionId, status: session.status, chargedAmount: session.chargedAmount ?? null };
+    if (finalStates.has(session.status)) return stopResponse(sessionId, session);
     if (data.activeSessionId !== sessionId) fail(409, 'Phiên không còn gắn với trụ.');
     if (reading.relayClosed !== false) fail(409, 'Chưa xác nhận relay đã ngắt.');
 
@@ -148,9 +163,12 @@ async function stopSession(chargerId, token, sessionId, reading) {
       station_id: session.stationId, charger_id: chargerId, user_id: session.userId,
       energy_kwh: reading.energyKwh, ...(elapsedSec == null ? {} : { duration_min: Math.ceil(elapsedSec / 60) }), cost, settled_amount: settledAmount,
       settlement_status: confirmed ? 'confirmed' : 'unconfirmed', date: now,
+      collections: settledAmount > 0 ? { wallet: { amount: settledAmount, date: now } } : {},
     });
-    tx.update(sessionRef, { status, reason, energyKwh: reading.energyKwh, elapsedSec, cost, amountDue,
-      paymentStatus, paymentCode, chargedAmount: settledAmount, endedAt: now, updatedAt: now });
+    const closed = { status, reason, energyKwh: reading.energyKwh, elapsedSec, cost, amountDue,
+      paymentStatus, paymentCode, chargedAmount: settledAmount, endedAt: now, updatedAt: now,
+      ...(paymentStatus === 'paid' ? { paidAt: now } : {}) };
+    tx.update(sessionRef, closed);
     tx.update(ref, {
       status: faulted ? 'faulted' : data.maintenance ? 'maintenance' : 'available',
       activeSessionId: null, relayClosed: false, lastSeenAt: now, updatedAt: now,
@@ -164,7 +182,7 @@ async function stopSession(chargerId, token, sessionId, reading) {
         temperature: reading.temperature ?? null, createdAt: now,
       });
     }
-    return { sessionId, status, chargedAmount: settledAmount };
+    return stopResponse(sessionId, { ...session, ...closed });
   });
 }
 
@@ -201,4 +219,4 @@ async function reportIdleFault(chargerId, token, eventId, reading) {
   });
 }
 
-module.exports = { heartbeat, startSession, stopSession, requestStop, reportIdleFault, faultReasons };
+module.exports = { deviceReceipt, heartbeat, startSession, stopSession, requestStop, reportIdleFault, faultReasons };

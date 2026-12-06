@@ -1,3 +1,4 @@
+const { sessionReceipt } = require('../models/sessionReceipt');
 const { paymentView } = require('../services/sessionInvoices');
 const timestamp = require('../models/timestamp');
 
@@ -16,7 +17,7 @@ function sessionView(doc) {
       energyKwh: data.energyKwh ?? null, elapsedSec: data.elapsedSec ?? null,
       powerW: data.powerW ?? null, pricePerKwh: data.pricePerKwh ?? null,
       cost: data.cost ?? null, chargedAmount: data.chargedAmount ?? null,
-      amountDue: data.amountDue ?? null, paymentStatus: data.paymentStatus ?? null, payment: paymentView(data),
+      amountDue: data.amountDue ?? null, paymentStatus: data.paymentStatus ?? null, payment: paymentView(data), receipt: sessionReceipt(doc.id, data),
       stopRequestedAt: timestamp(data.stopRequestedAt) } : {}),
     endedAt: timestamp(endedAt), updatedAt: timestamp(updatedAt),
   };

@@ -9,7 +9,16 @@
 struct StartJob { char uid[64]; char requestId[17]; };
 struct StartReply { char sessionId[64]; int status; };
 struct StopJob { char sessionId[64]; float energyKwh; float voltage; float current; unsigned long elapsedSec; char reason[24]; };
-static QueueHandle_t startJobs, startReplies, stopJobs, stopReplies, remoteStops;
+struct Receipt {
+  char sessionId[64];
+  char paymentCode[32];
+  char paymentStatus[16];
+  int64_t totalVnd, collectedVnd, dueVnd;
+  unsigned long elapsedSec;
+  float energyKwh;
+  bool valid;
+};
+static QueueHandle_t startJobs, startReplies, stopJobs, stopReplies, remoteStops, receiptQueries, receiptUpdates;
 static Preferences sessionStore;
 
 inline int sendDeviceRequest(const String& url, const String& authorization,
@@ -21,10 +30,40 @@ inline int sendDeviceRequest(const String& url, const String& authorization,
   if (!http.begin(client, url)) return -1;
   http.addHeader("Content-Type", "application/json");
   http.addHeader("Authorization", authorization);
-  const int status = http.POST(body);
+  const int status = body.length() ? http.POST(body) : http.GET();
   if (status >= 200 && status < 300) deserializeJson(reply, http.getString());
   http.end();
   return status;
+}
+
+inline Receipt parseReceipt(const JsonDocument& response, const char* sessionId) {
+  Receipt result{};
+  strlcpy(result.sessionId, sessionId, sizeof(result.sessionId));
+  JsonVariantConst data = response["data"]["receipt"];
+  const char* id = data["sessionId"] | "";
+  if (strcmp(id, sessionId) != 0 || !data["totalVnd"].is<int64_t>()) return result;
+  result.totalVnd = data["totalVnd"].as<int64_t>();
+  result.collectedVnd = data["collectedVnd"] | int64_t(0);
+  result.dueVnd = data["dueVnd"] | int64_t(0);
+  result.elapsedSec = data["elapsedSec"] | 0UL;
+  result.energyKwh = data["energyKwh"] | 0.0f;
+  strlcpy(result.paymentStatus, data["paymentStatus"] | "", sizeof(result.paymentStatus));
+  strlcpy(result.paymentCode, data["paymentCode"] | "", sizeof(result.paymentCode));
+  result.valid = true;
+  return result;
+}
+
+inline void pollReceipt(const String& base, const String& auth) {
+  Receipt latest{};
+  if (xQueuePeek(receiptQueries, &latest, 0) != pdTRUE) return;
+  JsonDocument response;
+  if (sendDeviceRequest(base + "/sessions/" + latest.sessionId + "/receipt", auth, "", response) == 200) {
+    const Receipt update = parseReceipt(response, latest.sessionId);
+    if (update.valid && (strcmp(update.paymentStatus, latest.paymentStatus) != 0 ||
+        update.collectedVnd != latest.collectedVnd || update.dueVnd != latest.dueVnd)) {
+      xQueueOverwrite(receiptUpdates, &update);
+    }
+  }
 }
 
 inline size_t saveStop(const StopJob& job) {
@@ -47,13 +86,17 @@ inline void processSessionRequests(const String& base, const String& auth) {
     Serial.printf("[session-stop] HTTP %d\n", status);
     if (status == 200) {
       xQueueReceive(stopJobs, &stop, 0);
-      xQueueOverwrite(stopReplies, &stop);
+      const Receipt receipt = parseReceipt(reply, stop.sessionId);
+      xQueueOverwrite(stopReplies, &receipt);
     }
     return;
   }
 
   StartJob start;
-  if (xQueueReceive(startJobs, &start, 0) != pdTRUE) return;
+  if (xQueueReceive(startJobs, &start, 0) != pdTRUE) {
+    pollReceipt(base, auth);
+    return;
+  }
   JsonDocument request, response;
   request["rfidUid"] = start.uid;
   request["requestId"] = start.requestId;
@@ -80,9 +123,11 @@ inline bool initSessionLink() {
   startJobs = xQueueCreate(1, sizeof(StartJob));
   startReplies = xQueueCreate(1, sizeof(StartReply));
   stopJobs = xQueueCreate(1, sizeof(StopJob));
-  stopReplies = xQueueCreate(1, sizeof(StopJob));
+  stopReplies = xQueueCreate(1, sizeof(Receipt));
+  receiptQueries = xQueueCreate(1, sizeof(Receipt));
+  receiptUpdates = xQueueCreate(1, sizeof(Receipt));
   remoteStops = xQueueCreate(1, sizeof(StartReply));
-  if (!startJobs || !startReplies || !stopJobs || !stopReplies || !remoteStops) return false;
+  if (!startJobs || !startReplies || !stopJobs || !stopReplies || !remoteStops || !receiptQueries || !receiptUpdates) return false;
   StopJob pending{};
   if (sessionStore.getBytesLength("pendingStop") == sizeof(pending) &&
       sessionStore.getBytes("pendingStop", &pending, sizeof(pending)) == sizeof(pending)) {

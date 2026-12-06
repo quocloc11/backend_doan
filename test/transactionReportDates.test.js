@@ -19,3 +19,18 @@ test('revenue combines amount boundaries and inclusive Vietnamese calendar days'
   assert.equal(dateRange({ fromDate: '2026-02-30' }), null);
   assert.equal(dateRange({ fromDate: '2026-12-05', toDate: '2026-12-04' }), null);
 });
+
+test('wallet and QR takings from one session stay in their own collection dates', () => {
+  const documents = [{ id: 'mixed', data: () => ({
+    transaction_type: 'charging', settlement_status: 'confirmed', cost: 30000,
+    settled_amount: 30000, payment_confirmed_at: '2026-12-06T04:00:00Z',
+    collections: { wallet: { amount: 10000, date: '2026-12-05T10:00:00Z' },
+      qr: { amount: 20000, date: '2026-12-06T04:00:00Z' } },
+  }) }];
+  const range = amountRange({});
+  const on = day => transactionReport(documents, range, dateRange({ fromDate: day, toDate: day }));
+  assert.equal(on('2026-12-05').categories.chargingConfirmed.amount, 10000);
+  assert.equal(on('2026-12-06').categories.chargingConfirmed.amount, 20000);
+  assert.equal(on('2026-12-07').transactions.length, 0);
+  assert.equal(transactionReport(documents, range).categories.chargingConfirmed.amount, 30000);
+});
