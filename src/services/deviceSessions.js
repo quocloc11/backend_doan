@@ -31,6 +31,12 @@ async function heartbeat(chargerId, token, reading) {
   return db.runTransaction(async tx => {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
     const now = new Date();
+    if (data.monitoringOnly === true) {
+      if (data.activeSessionId) fail(409, 'Trụ giám sát đang có phiên do backend quản lý.');
+      const status = data.status === 'faulted' ? 'faulted' : relayClosed ? 'charging' : 'available';
+      tx.update(ref, { relayClosed, voltage, current, temperature, lastSeenAt: now, updatedAt: now, status });
+      return { sessionId: null, stopRequested: false };
+    }
     const sessionId = data.activeSessionId || null;
     const sessionRef = sessionId ? sessions().doc(sessionId) : null;
     const session = sessionRef ? (await tx.get(sessionRef)).data() : null;
@@ -48,7 +54,7 @@ async function startSession(chargerId, token, uid) {
   const session = sessions().doc();
   return db.runTransaction(async tx => {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
-    if (data.maintenance || !['available', 'online'].includes(data.status) || data.activeSessionId ||
+    if (data.monitoringOnly === true || data.maintenance || !['available', 'online'].includes(data.status) || data.activeSessionId ||
         deviceState(data).offline || data.relayClosed !== false) {
       fail(409, 'Trụ sạc chưa sẵn sàng hoặc đang bảo trì.');
     }

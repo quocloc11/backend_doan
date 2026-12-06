@@ -131,3 +131,14 @@ test('heartbeat expires after 30 seconds and report suppresses stale relay state
   await heartbeat('first', secret, { relayClosed: false });
   assert.equal(deviceState(documents.Chargers.first).offline, false);
 });
+
+test('monitoring-only hardware can report local relay and INA219 without opening an API session', async () => {
+  documents.Chargers.first.monitoringOnly = true;
+  const result = await heartbeat('first', secret, { relayClosed: true, voltage: 4.1, current: 0.015 });
+  assert.deepEqual(result, { sessionId: null, stopRequested: false });
+  assert.equal(documents.Chargers.first.status, 'charging');
+  assert.equal(documents.Chargers.first.current, 0.015);
+  assert.equal(documents.ChargingSessions, undefined);
+  await heartbeat('first', secret, { relayClosed: false, voltage: 4, current: 0 });
+  await assert.rejects(startSession('first', secret, 'CARD01'), /chưa sẵn sàng/);
+});

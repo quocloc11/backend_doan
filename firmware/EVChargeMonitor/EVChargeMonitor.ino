@@ -1,0 +1,530 @@
+#include <Wire.h>
+#include <SPI.h>
+#include <WiFi.h>
+#include <Preferences.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_ILI9341.h>
+#include <MFRC522.h>
+#include <Adafruit_INA219.h>
+#include "Telemetry.h"
+
+// --- CHÂN MÀN HÌNH TFT ILI9341 (HSPI) ---
+#define TFT_SCK   14
+#define TFT_MOSI  13
+#define TFT_CS    26
+#define TFT_DC    25
+#define TFT_RST   27
+
+// --- CHÂN RFID RC522 (VSPI) ---
+#define RFID_CS   5
+#define RFID_RST  4
+#define RFID_SCK  18
+#define RFID_MISO 19
+#define RFID_MOSI 23
+
+// --- CHÂN I2C INA219, RELAY 1 & NGUỒN PWM RA COM RELAY ---
+#define I2C_SDA          21
+#define I2C_SCL          22
+#define RELAY1_PIN       32
+#define RELAY_ACTIVE     HIGH  // Đổi thành LOW nếu Relay của bạn kích mức thấp
+#define LOAD_PWM_PIN     2     // Nối trực tiếp vào lỗ COM (giữa) của Relay 1
+#define BTN_OVERLOAD_PIN 16    // Nút nhấn test quá tải (nối GPIO 16 và GND)
+
+// --- NGƯỠNG BẢO VỆ & THỜI GIAN GIẢ LẬP ---
+#define NO_LOAD_THRESHOLD_MA 1.5    // Ngưỡng mất tải (LED chạy 3.3V ăn dòng ~5-8mA)
+#define MAX_CURRENT_MA       500.0  // Ngưỡng quá tải dòng (500 mA)
+#define STARTUP_GRACE_MS     2000   // Bỏ qua 2s đầu sau khi đóng Relay
+#define UNPLUG_TIMEOUT_MS    1500   // Mất tải 1.5s -> Tự ngắt
+#define ZERO_HOLD_MS         300    // Giữ mức 0V trong 0.3s trước khi sáng dần
+#define OVERLOAD_RAMP_MS     3000   // Thời gian LED sáng dần lên tối đa (3 giây)
+
+#define USER_BLOCK 4
+const char* VALID_USERS[] = { "USR_01", "USR_02" };
+const int VALID_USER_COUNT = sizeof(VALID_USERS) / sizeof(VALID_USERS[0]);
+
+enum StopReason {
+  STOP_NORMAL = 0,
+  STOP_UNPLUGGED = 1,
+  STOP_OVERLOAD = 2
+};
+
+// --- ĐỐI TƯỢNG PHẦN CỨNG & LƯU TRỮ NVS ---
+SPIClass hspi(HSPI);
+Adafruit_ILI9341 tft(&hspi, TFT_DC, TFT_CS, TFT_RST);
+MFRC522 rfid(RFID_CS, RFID_RST);
+MFRC522::MIFARE_Key key;
+Adafruit_INA219 ina1(0x40);
+Preferences prefs;
+
+// --- BIẾN ĐỊNH DANH TRỤ SẠC ---
+String stationId = "EV_ST_01";
+String deviceMac = "";
+
+// --- BIẾN TRẠNG THÁI SẠC ---
+bool inaOk = false;
+bool isCharging = false;
+String activeUser = "";
+unsigned long chargeStartMs = 0;
+unsigned long lastMeasureMs = 0;
+unsigned long lastDisplayMs = 0;
+unsigned long lastScanMs = 0;
+unsigned long noLoadStartMs = 0;
+float totalEnergyMWh = 0.0;
+
+// --- BIẾN NÚT NHẤN & GIẢ LẬP QUÁ TẢI ---
+bool btnLastRead = HIGH;
+bool btnStableState = HIGH;
+unsigned long btnDebounceMs = 0;
+
+bool isSimOverload = false;
+unsigned long overloadStartMs = 0;
+unsigned long lastRampStepMs = 0;
+float peakCurrentMa = 0.0;
+
+void drawStandbyScreen();
+
+void setRelay(bool on) {
+  digitalWrite(RELAY1_PIN, on ? RELAY_ACTIVE : !RELAY_ACTIVE);
+}
+
+// --- QUẢN LÝ STATION ID (PREFERENCES / NVS) ---
+void initStationIdentity() {
+  WiFi.mode(WIFI_STA);
+  deviceMac = WiFi.macAddress();
+
+  prefs.begin("ev_config", false);
+  stationId = prefs.getString("station_id", "EV_ST_01");
+  prefs.end();
+
+  Serial.println("========================================");
+  Serial.println("THONG TIN DINH DANH TRU SAC:");
+  Serial.println(" - Station ID : " + stationId);
+  Serial.println(" - ESP32 MAC  : " + deviceMac);
+  Serial.println("Lenh Serial   : SET_ID:EV_ST_02 | GET_ID");
+  Serial.println("========================================");
+}
+
+void handleStationConfigSerial() {
+  if (!Serial.available()) return;
+
+  String cmd = Serial.readStringUntil('\n');
+  cmd.trim();
+
+  if (cmd.startsWith("SET_ID:")) {
+    String newId = cmd.substring(7);
+    newId.trim();
+    newId.toUpperCase();
+
+    if (newId.length() >= 3 && newId.length() <= 14) {
+      prefs.begin("ev_config", false);
+      prefs.putString("station_id", newId);
+      prefs.end();
+
+      stationId = newId;
+      Serial.println("[OK] Da luu Station ID moi vao Flash: " + stationId);
+      if (!isCharging) {
+        drawStandbyScreen();
+      }
+    } else {
+      Serial.println("[LOI] Station ID phai dai tu 3 den 14 ky tu (VD: EV_ST_01)!");
+    }
+  }
+  else if (cmd.equalsIgnoreCase("GET_ID")) {
+    Serial.printf("[INFO] Station ID: %s | MAC: %s\n", stationId.c_str(), deviceMac.c_str());
+  }
+}
+
+bool isOverloadBtnPressed() {
+  bool reading = digitalRead(BTN_OVERLOAD_PIN);
+  if (reading != btnLastRead) {
+    btnDebounceMs = millis();
+    btnLastRead = reading;
+  }
+  if ((millis() - btnDebounceMs) > 50) {
+    if (reading != btnStableState) {
+      btnStableState = reading;
+      if (btnStableState == LOW) return true;
+    }
+  }
+  return false;
+}
+
+String readUserIdFromBlock4(bool &readSuccess) {
+  readSuccess = false;
+  byte buffer[18];
+  byte size = sizeof(buffer);
+
+  MFRC522::StatusCode status = rfid.PCD_Authenticate(
+      MFRC522::PICC_CMD_MF_AUTH_KEY_A, USER_BLOCK, &key, &(rfid.uid));
+  if (status != MFRC522::STATUS_OK) return "";
+
+  status = rfid.MIFARE_Read(USER_BLOCK, buffer, &size);
+  if (status != MFRC522::STATUS_OK) return "";
+
+  readSuccess = true;
+  String userId = "";
+  for (byte i = 0; i < 16; i++) {
+    if (buffer[i] >= 32 && buffer[i] <= 126) userId += (char)buffer[i];
+  }
+  userId.trim();
+  return userId;
+}
+
+bool isRegisteredUser(String userId) {
+  for (int i = 0; i < VALID_USER_COUNT; i++) {
+    if (userId.equals(VALID_USERS[i])) return true;
+  }
+  return false;
+}
+
+// --- GIAO DIỆN MÀN HÌNH TFT ---
+void drawStandbyScreen() {
+  tft.fillScreen(ILI9341_BLACK);
+  tft.fillRect(0, 0, 320, 36, ILI9341_NAVY);
+  tft.setTextColor(ILI9341_WHITE);
+  tft.setTextSize(2);
+  tft.setCursor(16, 10);
+  tft.print(stationId + " - SAN SANG");
+
+  tft.setCursor(20, 48);
+  if (inaOk) {
+    tft.setTextColor(ILI9341_GREEN);
+    tft.print("INA219 (0x40): OK");
+  } else {
+    tft.setTextColor(ILI9341_RED);
+    tft.print("INA219 (0x40): LOI!");
+  }
+
+  tft.setTextColor(ILI9341_CYAN);
+  tft.setCursor(20, 86);
+  tft.print("1. Cam Jack DC 5.5mm");
+  tft.setCursor(20, 118);
+  tft.print("2. Quet the de BAT sac");
+
+  tft.setTextColor(ILI9341_DARKGREY);
+  tft.setCursor(20, 160);
+  tft.print("Relay: TAT | 0.0 mA");
+
+  // Hiển thị MAC ở chân màn hình để tiện đăng ký lên Web
+  tft.setTextColor(ILI9341_LIGHTGREY);
+  tft.setTextSize(1);
+  tft.setCursor(20, 218);
+  tft.print("MAC: " + deviceMac);
+}
+
+void drawChargingScreen() {
+  tft.fillScreen(ILI9341_BLACK);
+  tft.fillRect(0, 0, 320, 36, ILI9341_DARKGREEN);
+  tft.setTextColor(ILI9341_WHITE);
+  tft.setTextSize(2);
+  tft.setCursor(16, 10);
+  tft.print(stationId + " - DANG SAC");
+
+  tft.setTextColor(ILI9341_CYAN);
+  tft.setCursor(15, 46);
+  tft.print("User: ");
+  tft.print(activeUser);
+
+  tft.setTextColor(ILI9341_LIGHTGREY);
+  tft.setTextSize(1);
+  tft.setCursor(10, 224);
+  tft.print("Quet " + activeUser + ": TAT | Nut GPIO16: Test QUA TAI");
+}
+
+void updateChargingMetrics(float busV, float currentMa, float powerMw, unsigned long sec, bool isWarn) {
+  tft.setTextColor(isWarn ? ILI9341_RED : ILI9341_YELLOW, ILI9341_BLACK);
+  tft.setTextSize(2);
+  tft.setCursor(15, 74);  tft.printf("Dien ap  : %5.2f V   ", busV);
+  tft.setCursor(15, 100); tft.printf("Dong tai : %5.1f mA  ", currentMa);
+  tft.setCursor(15, 126); tft.printf("Cong suat: %5.1f mW  ", powerMw);
+
+  tft.setTextColor(ILI9341_GREEN, ILI9341_BLACK);
+  tft.setCursor(15, 156);
+  tft.printf("T: %02lu:%02lu | %.2f mWh  ", sec / 60, sec % 60, totalEnergyMWh);
+}
+
+void drawOverloadBar(float progress) {
+  int barW = (int)(progress * 296.0f);
+  uint16_t barColor = (progress < 0.6f) ? ILI9341_ORANGE : ILI9341_RED;
+  tft.drawRect(10, 190, 300, 24, ILI9341_WHITE);
+  tft.fillRect(12, 192, barW, 20, barColor);
+}
+
+void showNoticeBar(String msg, uint16_t bgColor) {
+  tft.fillRect(10, 190, 300, 26, bgColor);
+  tft.setTextColor(ILI9341_WHITE);
+  tft.setTextSize(2);
+  tft.setCursor(16, 195);
+  tft.print(msg);
+}
+
+void drawStopScreen(String user, unsigned long totalSec, StopReason reason) {
+  tft.fillScreen(ILI9341_BLACK);
+
+  if (reason == STOP_OVERLOAD) {
+    tft.fillRect(0, 0, 320, 38, ILI9341_RED);
+    tft.setTextColor(ILI9341_YELLOW);
+    tft.setTextSize(2);
+    tft.setCursor(16, 11);
+    tft.print("!!! QUA TAI DONG !!!");
+
+    tft.setTextColor(ILI9341_RED);
+    tft.setCursor(20, 56);
+    tft.printf("Dong dinh: %.1f mA", peakCurrentMa);
+    tft.setTextColor(ILI9341_ORANGE);
+    tft.setTextSize(1);
+    tft.setCursor(20, 82);
+    tft.printf("Vuot nguong %.0f mA -> Da ngat cung Relay 1!", MAX_CURRENT_MA);
+  }
+  else if (reason == STOP_UNPLUGGED) {
+    tft.fillRect(0, 0, 320, 38, ILI9341_RED);
+    tft.setTextColor(ILI9341_YELLOW);
+    tft.setTextSize(2);
+    tft.setCursor(18, 11);
+    tft.print("MAT TAI - TU DONG NGAT!");
+
+    tft.setTextColor(ILI9341_ORANGE);
+    tft.setTextSize(1);
+    tft.setCursor(20, 82);
+    tft.print("Ly do: Phat hien rut Jack DC dot ngot");
+  }
+  else {
+    tft.fillRect(0, 0, 320, 38, ILI9341_MAROON);
+    tft.setTextColor(ILI9341_WHITE);
+    tft.setTextSize(2);
+    tft.setCursor(20, 11);
+    tft.print(stationId + " - DUNG SAC");
+  }
+
+  tft.setTextColor(ILI9341_YELLOW);
+  tft.setTextSize(2);
+  tft.setCursor(20, 102);
+  tft.print("User: ");
+  tft.print(user);
+
+  tft.setTextColor(ILI9341_WHITE);
+  tft.setCursor(20, 132);
+  tft.printf("Thoi gian: %02lu:%02lu", totalSec / 60, totalSec % 60);
+  tft.setCursor(20, 162);
+  tft.printf("Dien nang: %.2f mWh", totalEnergyMWh);
+
+  tft.setTextColor(ILI9341_CYAN);
+  tft.setTextSize(1);
+  tft.setCursor(20, 205);
+  tft.print("Relay da ngat an toan. Quay ve sau 4 giay...");
+}
+
+void stopChargingSession(StopReason reason) {
+  isCharging = false;
+  isSimOverload = false;
+  setRelay(false);
+  queueTelemetry(false);
+  analogWrite(LOAD_PWM_PIN, 0);
+  noLoadStartMs = 0;
+
+  unsigned long totalSec = (millis() - chargeStartMs) / 1000;
+  if (reason == STOP_OVERLOAD) {
+    Serial.printf("[%s][QUA TAI] User: %s | Dinh: %.1f mA -> NGAT RELAY!\n",
+                  stationId.c_str(), activeUser.c_str(), peakCurrentMa);
+  } else if (reason == STOP_UNPLUGGED) {
+    Serial.printf("[%s][MAT TAI] User: %s | Rut Jack dot ngot -> NGAT RELAY!\n",
+                  stationId.c_str(), activeUser.c_str());
+  } else {
+    Serial.printf("[%s][TAT] User: %s | %lus | %.2f mWh\n",
+                  stationId.c_str(), activeUser.c_str(), totalSec, totalEnergyMWh);
+  }
+
+  drawStopScreen(activeUser, totalSec, reason);
+  activeUser = "";
+  delay(4000);
+  drawStandbyScreen();
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+
+  // 1. Khởi tạo định danh trụ từ Flash (Preferences) & đọc MAC
+  initStationIdentity();
+
+  // 2. Cấu hình Relay, nguồn PWM ra COM và nút test quá tải
+  pinMode(RELAY1_PIN, OUTPUT);
+  setRelay(false);
+
+  pinMode(LOAD_PWM_PIN, OUTPUT);
+  analogWrite(LOAD_PWM_PIN, 0);
+
+  pinMode(BTN_OVERLOAD_PIN, INPUT_PULLUP);
+
+  // 3. Khởi tạo TFT (HSPI)
+  hspi.begin(TFT_SCK, -1, TFT_MOSI, TFT_CS);
+  tft.begin();
+  tft.setRotation(1);
+
+  // 4. Khởi tạo RFID (VSPI)
+  for (byte i = 0; i < 6; i++) key.keyByte[i] = 0xFF;
+  SPI.begin(RFID_SCK, RFID_MISO, RFID_MOSI, RFID_CS);
+  rfid.PCD_Init();
+
+  // 5. Khởi tạo I2C và cảm biến INA219 (0x40)
+  Wire.begin(I2C_SDA, I2C_SCL);
+  inaOk = ina1.begin(&Wire);
+  Serial.printf("[%s] INA219 (0x40): %s\n", stationId.c_str(), inaOk ? "OK" : "KHONG TIM THAY!");
+
+  drawStandbyScreen();
+  startTelemetry();
+}
+
+void loop() {
+  // 0. Lắng nghe lệnh SET_ID / GET_ID từ Serial Monitor
+  handleStationConfigSerial();
+
+  unsigned long now = millis();
+  static unsigned long lastIdleTelemetry = 0;
+  if (!isCharging && now - lastIdleTelemetry >= 1000) {
+    lastIdleTelemetry = now;
+    if (inaOk) {
+      float voltage = ina1.getBusVoltage_V();
+      float currentMa = ina1.getCurrent_mA();
+      queueTelemetry(false, voltage, currentMa / 1000.0f);
+    } else {
+      queueTelemetry(false);
+    }
+  }
+
+  // 1. BẤM NÚT TEST QUÁ TẢI (CHỈ NHẬN KHI ĐANG CẮM SẠC)
+  if (isOverloadBtnPressed()) {
+    if (isCharging && !isSimOverload) {
+      isSimOverload = true;
+      overloadStartMs = now;
+      lastRampStepMs = now;
+      noLoadStartMs = 0;
+
+      analogWrite(LOAD_PWM_PIN, 0);
+      tft.fillRect(10, 190, 300, 26, ILI9341_BLACK);
+      updateChargingMetrics(0.0, 0.0, 0.0, (now - chargeStartMs) / 1000, false);
+      Serial.printf("[%s][TEST QUA TAI] Ha LED ve 0V -> Tang dan len cuc dai...\n", stationId.c_str());
+    } else if (!isCharging) {
+      Serial.println("[TEST QUA TAI] Bo qua: Chi test duoc khi dang cam sac!");
+    }
+  }
+
+  // 2. CHẠY QUÁ TRÌNH: 0V -> SÁNG DẦN LÊN TỐI ĐA -> NGẮT SẠC
+  if (isCharging && isSimOverload) {
+    unsigned long elapsed = now - overloadStartMs;
+    if (elapsed < ZERO_HOLD_MS) return;
+
+    if (now - lastRampStepMs >= 30) {
+      lastRampStepMs = now;
+      unsigned long rampElapsed = elapsed - ZERO_HOLD_MS;
+      float progress = (float)rampElapsed / (float)OVERLOAD_RAMP_MS;
+      if (progress > 1.0f) progress = 1.0f;
+
+      int pwmVal = (int)(progress * 255.0f);
+      analogWrite(LOAD_PWM_PIN, pwmVal);
+
+      float simCurrentMa = progress * (MAX_CURRENT_MA + 50.0f);
+      float simBusV = progress * 3.30f;
+      float simPowerMw = simBusV * simCurrentMa;
+
+      if (now - lastDisplayMs >= 120) {
+        lastDisplayMs = now;
+        unsigned long elapsedSec = (now - chargeStartMs) / 1000;
+        updateChargingMetrics(simBusV, simCurrentMa, simPowerMw, elapsedSec, simCurrentMa > 350.0f);
+        drawOverloadBar(progress);
+      }
+
+      if (progress >= 1.0f) {
+        peakCurrentMa = simCurrentMa;
+        delay(150);
+        stopChargingSession(STOP_OVERLOAD);
+        return;
+      }
+    }
+    return;
+  }
+
+  // 3. ĐỌC INA219 BÌNH THƯỜNG (BẢO VỆ RÚT JACK & QUÁ DÒNG THẬT)
+  if (isCharging && (now - lastMeasureMs >= 250)) {
+    float dtHours = (now - lastMeasureMs) / 3600000.0;
+    lastMeasureMs = now;
+
+    float busV = 0.0, currentMa = 0.0, powerMw = 0.0;
+    if (inaOk) {
+      busV = ina1.getBusVoltage_V();
+      currentMa = ina1.getCurrent_mA();
+      powerMw = ina1.getPower_mW();
+
+      if (powerMw > 0.0) totalEnergyMWh += powerMw * dtHours;
+
+      if (currentMa >= MAX_CURRENT_MA) {
+        peakCurrentMa = currentMa;
+        stopChargingSession(STOP_OVERLOAD);
+        return;
+      }
+
+      if (now - chargeStartMs >= STARTUP_GRACE_MS) {
+        if (currentMa < NO_LOAD_THRESHOLD_MA) {
+          if (noLoadStartMs == 0) {
+            noLoadStartMs = now;
+            showNoticeBar("MAT TAI! DANG NGAT...", ILI9341_RED);
+          } else if (now - noLoadStartMs >= UNPLUG_TIMEOUT_MS) {
+            stopChargingSession(STOP_UNPLUGGED);
+            return;
+          }
+        } else if (noLoadStartMs != 0) {
+          noLoadStartMs = 0;
+          tft.fillRect(10, 190, 300, 26, ILI9341_BLACK);
+        }
+      }
+    }
+
+    if (inaOk) queueTelemetry(true, busV, currentMa / 1000.0f);
+    else queueTelemetry(true);
+
+    if (now - lastDisplayMs >= 500) {
+      lastDisplayMs = now;
+      unsigned long elapsedSec = (now - chargeStartMs) / 1000;
+      updateChargingMetrics(busV, currentMa, powerMw, elapsedSec, false);
+    }
+  }
+
+  // 4. ĐỌC THẺ RFID (CHỐNG ĐỌC LẶP 1.5 GIÂY)
+  if (now - lastScanMs < 1500) return;
+  if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) return;
+
+  lastScanMs = now;
+  bool readOk = false;
+  String userId = readUserIdFromBlock4(readOk);
+
+  if (!readOk || !isRegisteredUser(userId)) {
+    showNoticeBar("THE KHONG HOP LE!", ILI9341_RED);
+  }
+  else if (!isCharging) {
+    isCharging = true;
+    isSimOverload = false;
+    activeUser = userId;
+    chargeStartMs = now;
+    lastMeasureMs = now;
+    lastDisplayMs = now;
+    noLoadStartMs = 0;
+    totalEnergyMWh = 0.0;
+
+    analogWrite(LOAD_PWM_PIN, 255);
+    setRelay(true);
+    drawChargingScreen();
+    updateChargingMetrics(0.0, 0.0, 0.0, 0, false);
+    Serial.printf("[%s][BAT] User: %s -> RELAY DONG, BAT DAU SAC\n",
+                  stationId.c_str(), activeUser.c_str());
+  }
+  else {
+    if (userId.equals(activeUser)) {
+      stopChargingSession(STOP_NORMAL);
+    } else {
+      showNoticeBar("SAI THE! CAN " + activeUser, ILI9341_ORANGE);
+    }
+  }
+
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
+}

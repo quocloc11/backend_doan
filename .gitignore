@@ -7,3 +7,5 @@ build/
 .DS_Store
 *.log
 serviceAccountKey.json
+# Local Arduino Wi-Fi and device credentials
+firmware/**/TelemetryConfig.h

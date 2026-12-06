@@ -36,6 +36,7 @@ async function listChargers(db, { stationId, status }) {
       updatedAt: timestamp(charger.updatedAt),
       status: state.offline ? 'offline' : charger.maintenance ? 'maintenance'
         : CHARGER_STATUSES.includes(charger.status) ? charger.status : 'unknown',
+      ...(charger.monitoringOnly === true ? { monitoringOnly: true } : {}),
       ...(charger.deviceManaged || state.lastSeenAt ? { ...state, deviceManaged: charger.deviceManaged === true, maintenance: charger.maintenance === true } : {}),
     };
   });

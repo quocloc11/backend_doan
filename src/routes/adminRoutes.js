@@ -52,7 +52,7 @@ router.patch('/chargers/:id/maintenance', async (req, res) => {
   await db.runTransaction(async tx => {
     const charger = (await tx.get(ref)).data();
     if (!charger) throw Object.assign(new Error('Không tìm thấy trụ.'), { status: 404 });
-    if (!charger.deviceManaged) throw Object.assign(new Error('Trụ chưa hỗ trợ chặn phiên bằng chế độ bảo trì.'), { status: 409 });
+    if (!charger.deviceManaged || charger.monitoringOnly === true) throw Object.assign(new Error('Trụ chưa hỗ trợ chặn phiên bằng chế độ bảo trì.'), { status: 409 });
     const status = charger.status === 'maintenance' && req.body.maintenance === false
       ? 'unknown' : charger.status;
     tx.update(ref, { maintenance: req.body.maintenance, updatedAt: new Date(), ...(status ? { status } : {}) });
