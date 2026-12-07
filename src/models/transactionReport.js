@@ -52,7 +52,7 @@ function normalizeTransaction(doc, dates) {
     const confirmed = tx.transaction_type === 'charging' && tx.settlement_status === 'confirmed' &&
       billed !== null && settled !== null && settled <= billed;
     category = confirmed ? 'chargingConfirmed' : 'chargingUnconfirmed';
-    amount = confirmed ? settled : billed;
+    amount = confirmed ? settled : tx.receivable_status === 'voided' ? 0 : billed;
   } else if (type === 'topup') {
     category = 'topup';
     amount = requested;
@@ -75,6 +75,7 @@ function normalizeTransaction(doc, dates) {
     stationId: reference(tx.station_id ?? tx.stationId),
     chargerId: reference(tx.charger_id ?? tx.chargerId),
     date,
+    receivableStatus: tx.receivable_status === 'voided' ? 'voided' : null,
     status: typeof tx.status === 'string' ? tx.status : null,
   };
 }

@@ -21,6 +21,9 @@ function sessionReceipt(id, session) {
     paymentCode: session.amountDue > 0 ? session.paymentCode ?? null : null,
     endedAt: timestamp(session.endedAt),
     paidAt: timestamp(session.paidAt),
+    ...(session.paymentStatus === 'voided' ? {
+      voidedVnd: session.voidedAmount, voidedAt: timestamp(session.voidedAt),
+    } : {}),
   };
 }
 

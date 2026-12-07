@@ -12,6 +12,7 @@ const { getAllStationsAdmin, createStation, updateStation, deleteStation } = req
 
 router.use(verifyAdmin); // Chặn toàn bộ nếu không phải admin
 
+const { voidReceivable } = require('../services/sessionInvoices');
 const { requestStop } = require('../services/deviceSessions');
 const timestamp = require('../models/timestamp');
 
@@ -72,6 +73,18 @@ router.post('/sessions/:id/overload-test', async (req, res) => {
   res.status(202).json({ success: true, data: await requestStop(req.params.id, req.user.userId, true) });
 });
 
+router.post('/sessions/:id/void-receivable', async (req, res) => {
+  const { reason, expectedDueVnd } = req.body || {};
+  if (!validId(req.params.id) || typeof reason !== 'string' || !reason.trim() || reason.trim().length > 250 ||
+      !Number.isSafeInteger(expectedDueVnd) || expectedDueVnd <= 0) {
+    return res.status(400).json({ success: false, message: 'Nhập lý do hủy (tối đa 250 ký tự) và số tiền còn phải trả.' });
+  }
+  const status = await voidReceivable(req.params.id, reason.trim(), req.user.userId, expectedDueVnd);
+  if (status !== 200) return res.status(status).json({ success: false, message:
+    status === 404 ? 'Không tìm thấy phiên sạc.' : 'Khoản phải thu đã thay đổi hoặc chưa đủ điều kiện hủy. Hãy tải lại phiên.' });
+  return res.json({ success: true });
+});
+
 router.get('/energy-report', async (req, res) => {
   const { days = '7', stationId, chargerId } = req.query;
   if (!['7', '30', '90'].includes(days) || (stationId !== undefined && !validId(stationId)) ||
@@ -125,7 +138,11 @@ router.delete('/stations/:id', deleteStation);
 router.get('/stations/:id/sessions', async (req, res) => {
   if (!validId(req.params.id)) return res.sendStatus(400);
   const snapshot = await chargingSessionsCollection(db).where('stationId', '==', req.params.id).get();
-  res.json({ success: true, data: snapshot.docs.map(sessionView) });
+  res.json({ success: true, data: snapshot.docs.map(doc => {
+    const view = sessionView(doc);
+    return view.receipt?.paymentStatus === 'voided'
+      ? { ...view, voidReason: doc.data().voidReason, voidedBy: doc.data().voidedBy } : view;
+  }) });
 });
 
 module.exports = router;

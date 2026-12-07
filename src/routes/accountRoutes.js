@@ -54,6 +54,7 @@ router.get('/transactions', async (req, res) => {
       date: timestamp(tx.date ?? tx.created_at), cost: tx.cost ?? tx.amount ?? 0,
       settledVnd: Number.isSafeInteger(tx.settled_amount) && tx.settled_amount >= 0 ? tx.settled_amount : null,
       settlementStatus: tx.settlement_status ?? null,
+      receivableStatus: tx.receivable_status ?? null,
       energyKwh: tx.energy_kwh ?? 0, durationMin: tx.duration_min ?? 0, cardId: tx.card_id,
       status: tx.status, type,
     };

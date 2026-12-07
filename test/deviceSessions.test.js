@@ -325,3 +325,31 @@ test('meter fault closes the session, records a device alert and blocks the next
   assert.equal(documents.Chargers.first.status, 'faulted');
   await assert.rejects(startSession('first', secret, 'CARD01'), /faulted/);
 });
+
+test('voiding a remaining receivable keeps wallet receipts and unblocks a new session', async () => {
+  const { voidReceivable, paymentView } = require('../src/services/sessionInvoices');
+  const { normalizeTransaction } = require('../src/models/transactionReport');
+  documents.Users.user.wallet_balance = 40000;
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  assert.equal(await voidReceivable(sessionId, 'Đang sạc', 'admin', 8000), 409);
+  documents.Users.user.wallet_balance = 12000;
+  await stopSession('first', secret, sessionId, { relayClosed: false, energyKwh: 5, reason: 'user_stop' });
+  await assert.rejects(startSession('first', secret, 'CARD01'), /10.000|chưa thanh toán/);
+  documents.Users.user.wallet_balance = 12000;
+  await assert.rejects(startSession('first', secret, 'CARD01'), /chưa thanh toán/);
+  assert.equal(await voidReceivable(sessionId, 'Số tiền cũ', 'admin', 7999), 409);
+  assert.equal(await voidReceivable(sessionId, 'Phiên demo', 'admin', 8000), 200);
+  assert.equal(await voidReceivable(sessionId, 'Lý do khác', 'other-admin', 8000), 200);
+  const saved = documents.ChargingSessions[sessionId];
+  const transaction = documents.Transactions['device-' + sessionId];
+  assert.equal(saved.amountDue, 0);
+  assert.equal(saved.voidReason, 'Phiên demo');
+  assert.equal(saved.voidedBy, 'admin');
+  assert.equal(saved.voidedAmount, 8000);
+  assert.equal(paymentView(saved), null);
+  assert.equal(documents.Users.user.wallet_balance, 12000);
+  assert.equal(transaction.cost, 20000);
+  assert.equal(transaction.settled_amount, 12000);
+  assert.equal(normalizeTransaction(snapshot('device-' + sessionId, transaction)).amount, 12000);
+  assert.ok((await startSession('first', secret, 'CARD01')).allowed);
+});

@@ -61,4 +61,33 @@ async function confirmInvoice(req, res) {
   return res.status(status).json({ success: status === 200 });
 }
 
-module.exports = { invoiceConfig, paymentView, confirmInvoice, authorizedCallback };
+async function voidReceivable(sessionId, reason, adminId, expectedDueVnd) {
+  const sessionRef = db.collection('ChargingSessions').doc(sessionId);
+  const paymentRef = db.collection('Transactions').doc('device-' + sessionId);
+  return db.runTransaction(async tx => {
+    const session = (await tx.get(sessionRef)).data();
+    if (!session) return 404;
+    if (session.paymentStatus === 'voided') return session.voidedAmount === expectedDueVnd ? 200 : 409;
+    if (!session.endedAt || !['completed', 'stopped', 'faulted', 'interrupted'].includes(session.status) ||
+        !['pending', 'due'].includes(session.paymentStatus) || session.amountDue !== expectedDueVnd) return 409;
+    const payment = (await tx.get(paymentRef)).data();
+    if (!payment || payment.session_id !== sessionId || payment.transaction_type !== 'charging' ||
+        payment.user_id !== session.userId || payment.cost !== session.cost ||
+        !Number.isSafeInteger(payment.settled_amount) || payment.settled_amount < 0 ||
+        payment.settled_amount !== session.chargedAmount ||
+        payment.cost - payment.settled_amount !== expectedDueVnd) return 409;
+
+    const now = new Date();
+    tx.update(sessionRef, {
+      paymentStatus: 'voided', amountDue: 0, voidedAmount: expectedDueVnd,
+      voidedAt: now, voidedBy: adminId, voidReason: reason, updatedAt: now,
+    });
+    tx.update(paymentRef, {
+      receivable_status: 'voided', voided_amount: expectedDueVnd,
+      voided_at: now, voided_by: adminId, void_reason: reason,
+    });
+    return 200;
+  });
+}
+
+module.exports = { invoiceConfig, paymentView, confirmInvoice, authorizedCallback, voidReceivable };
