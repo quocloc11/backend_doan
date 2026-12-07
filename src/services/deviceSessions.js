@@ -133,7 +133,7 @@ async function startSession(chargerId, token, uid, requestId) {
   });
 }
 
-const faultReasons = new Set(['overcurrent', 'overtemperature', 'emergency']);
+const faultReasons = new Set(['overcurrent', 'overtemperature', 'emergency', 'meter_fault']);
 const finalStates = new Set(['completed', 'stopped', 'faulted', 'interrupted']);
 
 function stopResponse(sessionId, session) {

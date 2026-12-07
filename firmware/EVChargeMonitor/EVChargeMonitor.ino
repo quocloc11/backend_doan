@@ -32,11 +32,14 @@
 
 // --- NGƯỠNG BẢO VỆ & THỜI GIAN GIẢ LẬP ---
 #define NO_LOAD_THRESHOLD_MA 1.5    // Ngưỡng mất tải (LED chạy 3.3V ăn dòng ~5-8mA)
-#define MAX_CURRENT_MA       500.0  // Ngưỡng quá tải dòng (500 mA)
+#ifdef EV_BENCH_TRIP_MA
+static_assert(EV_BENCH_TRIP_MA > 0 && EV_BENCH_TRIP_MA < 500, "Bench threshold must be below the normal limit");
+constexpr float MAX_CURRENT_MA = EV_BENCH_TRIP_MA;
+#else
+constexpr float MAX_CURRENT_MA = 500.0f;
+#endif
 #define STARTUP_GRACE_MS     2000   // Bỏ qua 2s đầu sau khi đóng Relay
 #define UNPLUG_TIMEOUT_MS    1500   // Mất tải 1.5s -> Tự ngắt
-#define ZERO_HOLD_MS         300    // Giữ mức 0V trong 0.3s trước khi sáng dần
-#define OVERLOAD_RAMP_MS     3000   // Thời gian LED sáng dần lên tối đa (3 giây)
 
 #define USER_BLOCK 4
 const char* VALID_USERS[] = { "USR_01", "USR_02" };
@@ -46,7 +49,9 @@ enum StopReason {
   STOP_NORMAL = 0,
   STOP_UNPLUGGED = 1,
   STOP_OVERLOAD = 2,
-  STOP_REMOTE = 3
+  STOP_REMOTE = 3,
+  STOP_SENSOR_FAULT,
+  STOP_LOCAL_TEST
 };
 
 // --- ĐỐI TƯỢNG PHẦN CỨNG & LƯU TRỮ NVS ---
@@ -63,6 +68,7 @@ String deviceMac = "";
 
 // --- BIẾN TRẠNG THÁI SẠC ---
 bool inaOk = false;
+bool localProtectionLatched = false;
 bool isCharging = false;
 String activeUser = "";
 unsigned long chargeStartMs = 0;
@@ -77,9 +83,6 @@ bool btnLastRead = HIGH;
 bool btnStableState = HIGH;
 unsigned long btnDebounceMs = 0;
 
-bool isSimOverload = false;
-unsigned long overloadStartMs = 0;
-unsigned long lastRampStepMs = 0;
 float peakCurrentMa = 0.0;
 
 void drawStandbyScreen();
@@ -269,13 +272,6 @@ void updateChargingMetrics(float busV, float currentMa, float powerMw, unsigned 
   tft.printf("T: %02lu:%02lu | %.2f mWh  ", sec / 60, sec % 60, totalEnergyMWh);
 }
 
-void drawOverloadBar(float progress) {
-  int barW = (int)(progress * 296.0f);
-  uint16_t barColor = (progress < 0.6f) ? ILI9341_ORANGE : ILI9341_RED;
-  tft.drawRect(10, 190, 300, 24, ILI9341_WHITE);
-  tft.fillRect(12, 192, barW, 20, barColor);
-}
-
 void showNoticeBar(String msg, uint16_t bgColor) {
   tft.fillRect(10, 190, 300, 26, bgColor);
   tft.setTextColor(ILI9341_WHITE);
@@ -300,7 +296,16 @@ void drawStopScreen(String user, unsigned long totalSec, StopReason reason) {
     tft.setTextColor(ILI9341_ORANGE);
     tft.setTextSize(1);
     tft.setCursor(20, 82);
-    tft.printf("Vuot nguong %.0f mA -> Da ngat cung Relay 1!", MAX_CURRENT_MA);
+    tft.printf("Cham nguong %.0f mA -> Da ngat Relay 1!", MAX_CURRENT_MA);
+  }
+  else if (reason == STOP_SENSOR_FAULT || reason == STOP_LOCAL_TEST) {
+    tft.fillRect(0, 0, 320, 38, ILI9341_RED);
+    tft.setTextColor(ILI9341_WHITE);
+    tft.setTextSize(2);
+    tft.setCursor(16, 11);
+    tft.print(reason == STOP_SENSOR_FAULT ? "LOI DOC INA219" : "TEST NGAT RELAY");
+    tft.setCursor(20, 56);
+    tft.print("Relay da ngat");
   }
   else if (reason == STOP_UNPLUGGED) {
     tft.fillRect(0, 0, 320, 38, ILI9341_RED);
@@ -418,7 +423,6 @@ void beginLocalCharge(const String& userId) {
   displayedReceipt.valid = false;
   if (ENABLE_BACKEND_SESSIONS && receiptQueries) xQueueReset(receiptQueries);
     isCharging = true;
-    isSimOverload = false;
     activeUser = userId;
     chargeStartMs = now;
     lastMeasureMs = now;
@@ -437,21 +441,25 @@ void beginLocalCharge(const String& userId) {
 
 void stopChargingSession(StopReason reason) {
   isCharging = false;
-  isSimOverload = false;
   setRelay(false);
+  if (reason == STOP_OVERLOAD || reason == STOP_SENSOR_FAULT) localProtectionLatched = true;
   queueTelemetry(false);
   analogWrite(LOAD_PWM_PIN, 0);
   noLoadStartMs = 0;
 
   unsigned long totalSec = (millis() - chargeStartMs) / 1000;
   if (ENABLE_BACKEND_SESSIONS && sessionId.length()) {
-    const char* stopReason = reason == STOP_OVERLOAD ? "overcurrent" : reason == STOP_REMOTE ? "admin_remote" : "user_stop";
+    const char* stopReason = reason == STOP_OVERLOAD ? "overcurrent"
+      : reason == STOP_SENSOR_FAULT ? "meter_fault"
+      : reason == STOP_REMOTE ? "admin_remote" : "user_stop";
     finalizeBackendSession(sessionId, totalEnergyMWh / 1000000.0f, stopReason, totalSec, lastMeterVoltage, lastMeterCurrent);
     sessionId = "";
   }
   if (reason == STOP_OVERLOAD) {
     Serial.printf("[%s][QUA TAI] User: %s | Dinh: %.1f mA -> NGAT RELAY!\n",
                   stationId.c_str(), activeUser.c_str(), peakCurrentMa);
+  } else if (reason == STOP_SENSOR_FAULT) {
+    Serial.println("[meter-fault] Loi doc INA219 -> NGAT RELAY");
   } else if (reason == STOP_UNPLUGGED) {
     Serial.printf("[%s][MAT TAI] User: %s | Rut Jack dot ngot -> NGAT RELAY!\n",
                   stationId.c_str(), activeUser.c_str());
@@ -495,6 +503,7 @@ void setup() {
 
   // 5. Khởi tạo I2C và cảm biến INA219 (0x40)
   Wire.begin(I2C_SDA, I2C_SCL);
+  Wire.setTimeOut(25);
   inaOk = ina1.begin(&Wire);
   Serial.printf("[%s] INA219 (0x40): %s\n", stationId.c_str(), inaOk ? "OK" : "KHONG TIM THAY!");
 
@@ -529,55 +538,9 @@ void loop() {
     }
   }
 
-  // 1. BẤM NÚT TEST QUÁ TẢI (CHỈ NHẬN KHI ĐANG CẮM SẠC)
-  if (!ENABLE_BACKEND_SESSIONS && isOverloadBtnPressed()) {
-    if (isCharging && !isSimOverload) {
-      isSimOverload = true;
-      overloadStartMs = now;
-      lastRampStepMs = now;
-      noLoadStartMs = 0;
-
-      analogWrite(LOAD_PWM_PIN, 0);
-      tft.fillRect(10, 190, 300, 26, ILI9341_BLACK);
-      updateChargingMetrics(0.0, 0.0, 0.0, (now - chargeStartMs) / 1000, false);
-      Serial.printf("[%s][TEST QUA TAI] Ha LED ve 0V -> Tang dan len cuc dai...\n", stationId.c_str());
-    } else if (!isCharging) {
-      Serial.println("[TEST QUA TAI] Bo qua: Chi test duoc khi dang cam sac!");
-    }
-  }
-
-  // 2. CHẠY QUÁ TRÌNH: 0V -> SÁNG DẦN LÊN TỐI ĐA -> NGẮT SẠC
-  if (isCharging && isSimOverload) {
-    unsigned long elapsed = now - overloadStartMs;
-    if (elapsed < ZERO_HOLD_MS) return;
-
-    if (now - lastRampStepMs >= 30) {
-      lastRampStepMs = now;
-      unsigned long rampElapsed = elapsed - ZERO_HOLD_MS;
-      float progress = (float)rampElapsed / (float)OVERLOAD_RAMP_MS;
-      if (progress > 1.0f) progress = 1.0f;
-
-      int pwmVal = (int)(progress * 255.0f);
-      analogWrite(LOAD_PWM_PIN, pwmVal);
-
-      float simCurrentMa = progress * (MAX_CURRENT_MA + 50.0f);
-      float simBusV = progress * 3.30f;
-      float simPowerMw = simBusV * simCurrentMa;
-
-      if (now - lastDisplayMs >= 120) {
-        lastDisplayMs = now;
-        unsigned long elapsedSec = (now - chargeStartMs) / 1000;
-        updateChargingMetrics(simBusV, simCurrentMa, simPowerMw, elapsedSec, simCurrentMa > 350.0f);
-        drawOverloadBar(progress);
-      }
-
-      if (progress >= 1.0f) {
-        peakCurrentMa = simCurrentMa;
-        delay(150);
-        stopChargingSession(STOP_OVERLOAD);
-        return;
-      }
-    }
+  // A local demo exercises relay-off without changing the load PWM.
+  if (!ENABLE_BACKEND_SESSIONS && isCharging && isOverloadBtnPressed()) {
+    stopChargingSession(STOP_LOCAL_TEST);
     return;
   }
 
@@ -586,41 +549,48 @@ void loop() {
     float dtHours = (now - lastMeasureMs) / 3600000.0;
     lastMeasureMs = now;
 
-    float busV = 0.0, currentMa = 0.0, powerMw = 0.0;
-    if (inaOk) {
-      busV = ina1.getBusVoltage_V();
-      currentMa = ina1.getCurrent_mA();
-      powerMw = ina1.getPower_mW();
-      lastMeterVoltage = busV;
+    const float currentMa = inaOk ? ina1.getCurrent_mA() : NAN;
+    if (!inaOk || !ina1.success() || !isfinite(currentMa)) {
+      stopChargingSession(STOP_SENSOR_FAULT);
+      return;
+    }
+    if (fabsf(currentMa) >= MAX_CURRENT_MA) {
+      peakCurrentMa = fabsf(currentMa);
       lastMeterCurrent = currentMa / 1000.0f;
+      stopChargingSession(STOP_OVERLOAD);
+      return;
+    }
+    const float busV = ina1.getBusVoltage_V();
+    if (!ina1.success() || !isfinite(busV)) {
+      stopChargingSession(STOP_SENSOR_FAULT);
+      return;
+    }
+    const float powerMw = ina1.getPower_mW();
+    if (!ina1.success() || !isfinite(powerMw)) {
+      stopChargingSession(STOP_SENSOR_FAULT);
+      return;
+    }
+    lastMeterVoltage = busV;
+    lastMeterCurrent = currentMa / 1000.0f;
+    if (powerMw > 0.0) totalEnergyMWh += powerMw * dtHours;
 
-      if (powerMw > 0.0) totalEnergyMWh += powerMw * dtHours;
-
-      if (currentMa >= MAX_CURRENT_MA) {
-        peakCurrentMa = currentMa;
-        stopChargingSession(STOP_OVERLOAD);
-        return;
-      }
-
-      if (now - chargeStartMs >= STARTUP_GRACE_MS) {
-        if (currentMa < NO_LOAD_THRESHOLD_MA) {
-          if (noLoadStartMs == 0) {
-            noLoadStartMs = now;
-            showNoticeBar("MAT TAI! DANG NGAT...", ILI9341_RED);
-          } else if (now - noLoadStartMs >= UNPLUG_TIMEOUT_MS) {
-            stopChargingSession(STOP_UNPLUGGED);
-            return;
-          }
-        } else if (noLoadStartMs != 0) {
-          noLoadStartMs = 0;
-          tft.fillRect(10, 190, 300, 26, ILI9341_BLACK);
+    if (now - chargeStartMs >= STARTUP_GRACE_MS) {
+      if (currentMa < NO_LOAD_THRESHOLD_MA) {
+        if (noLoadStartMs == 0) {
+          noLoadStartMs = now;
+          showNoticeBar("MAT TAI! DANG NGAT...", ILI9341_RED);
+        } else if (now - noLoadStartMs >= UNPLUG_TIMEOUT_MS) {
+          stopChargingSession(STOP_UNPLUGGED);
+          return;
         }
+      } else if (noLoadStartMs != 0) {
+        noLoadStartMs = 0;
+        tft.fillRect(10, 190, 300, 26, ILI9341_BLACK);
       }
     }
 
-    if (inaOk) queueTelemetry(true, busV, currentMa / 1000.0f, powerMw / 1000.0f,
+    queueTelemetry(true, busV, currentMa / 1000.0f, powerMw / 1000.0f,
       totalEnergyMWh / 1000000.0f, (now - chargeStartMs) / 1000);
-    else queueTelemetry(true);
 
     if (now - lastDisplayMs >= 500) {
       lastDisplayMs = now;
@@ -669,7 +639,7 @@ void loop() {
     if (xQueueReceive(startReplies, &reply, 0) == pdTRUE) {
       waitingAuthorization = false;
       if (reply.sessionId[0]) {
-        if (millis() - requestStartedMs <= 15000 && inaOk && !isCharging &&
+        if (millis() - requestStartedMs <= 15000 && inaOk && !localProtectionLatched && !isCharging &&
             sessionStore.putString("activeId", reply.sessionId) == strlen(reply.sessionId)) {
           sessionId = reply.sessionId;
           beginLocalCharge(requestedUser);
@@ -706,7 +676,9 @@ void loop() {
     showNoticeBar("THE KHONG HOP LE!", ILI9341_RED);
   }
   else if (!isCharging) {
-    if (!ENABLE_BACKEND_SESSIONS) {
+    if (localProtectionLatched || !inaOk) {
+      showNoticeBar("KHOA BAO VE - KIEM TRA", ILI9341_RED);
+    } else if (!ENABLE_BACKEND_SESSIONS) {
       beginLocalCharge(userId);
     } else if (!waitingAuthorization && !waitingSettlement && inaOk && startJobs) {
       StartJob job{};

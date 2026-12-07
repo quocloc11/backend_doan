@@ -315,3 +315,13 @@ test('a real fault during a test is logged separately and does not confirm the s
   assert.equal(documents.DeviceAlerts['session-' + sessionId].reason, 'overcurrent');
   assert.equal(documents.Chargers.first.status, 'faulted');
 });
+
+test('meter fault closes the session, records a device alert and blocks the next start', async () => {
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  await heartbeat('first', secret, { relayClosed: true });
+  await stopSession('first', secret, sessionId, { relayClosed: false, energyKwh: 0, reason: 'meter_fault' });
+  assert.equal(documents.DeviceAlerts['session-' + sessionId].reason, 'meter_fault');
+  assert.equal(documents.ChargingSessions[sessionId].status, 'faulted');
+  assert.equal(documents.Chargers.first.status, 'faulted');
+  await assert.rejects(startSession('first', secret, 'CARD01'), /faulted/);
+});
