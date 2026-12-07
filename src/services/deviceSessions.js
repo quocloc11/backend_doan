@@ -1,3 +1,4 @@
+const { billingScaleForStation, billingEnergy } = require('../models/billingEnergy');
 const { createHash, timingSafeEqual } = require('node:crypto');
 const { db } = require('../config/firebase');
 const { sessionReceipt } = require('../models/sessionReceipt');
@@ -122,11 +123,12 @@ async function startSession(chargerId, token, uid, requestId) {
     }
     const { card, lock, price, paymentMode } = await validateStart(tx, data, uid);
 
+    const billingScale = billingScaleForStation(data.stationId);
     const now = new Date();
     tx.create(lock, { sessionId: session.id });
     tx.create(session, {
       stationId: data.stationId, chargerId, userId: card.user_id, rfidUid: uid,
-      ...(requestId ? { requestId } : {}), status: 'active', pricePerKwh: price, paymentMode, authorizedAt: now, updatedAt: now,
+      ...(requestId ? { requestId } : {}), status: 'active', pricePerKwh: price, paymentMode, ...(billingScale !== 1 ? { billingScale } : {}), authorizedAt: now, updatedAt: now,
     });
     tx.update(ref, { activeSessionId: session.id, status: 'charging', updatedAt: now });
     return { sessionId: session.id, allowed: true, pricePerKwh: price };
@@ -165,7 +167,8 @@ async function stopSession(chargerId, token, sessionId, reading) {
     const user = (await tx.get(userRef)).data();
     const lock = locks().doc(session.userId);
     const lockData = (await tx.get(lock)).data();
-    const cost = Math.round(reading.energyKwh * session.pricePerKwh);
+    const billedEnergyKwh = billingEnergy(session, reading.energyKwh);
+    const cost = Math.round(billedEnergyKwh * session.pricePerKwh);
     if (!Number.isSafeInteger(cost) || cost < 0) fail(400, 'Điện năng hoặc đơn giá không hợp lệ.');
     const balance = user?.wallet_balance;
     const qrEnabled = Boolean(invoiceConfig());
@@ -192,7 +195,8 @@ async function stopSession(chargerId, token, sessionId, reading) {
     tx.create(paymentRef, {
       transaction_type: 'charging', status: 'completed', session_id: sessionId,
       station_id: session.stationId, charger_id: chargerId, user_id: session.userId,
-      energy_kwh: reading.energyKwh, ...(elapsedSec == null ? {} : { duration_min: Math.ceil(elapsedSec / 60) }), cost, settled_amount: settledAmount,
+      energy_kwh: reading.energyKwh,
+      ...(session.billingScale ? { billing_scale: session.billingScale, billed_energy_kwh: billedEnergyKwh } : {}), ...(elapsedSec == null ? {} : { duration_min: Math.ceil(elapsedSec / 60) }), cost, settled_amount: settledAmount,
       settlement_status: confirmed ? 'confirmed' : 'unconfirmed', date: now,
       collections: settledAmount > 0 ? { wallet: { amount: settledAmount, date: now } } : {},
     });

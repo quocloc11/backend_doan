@@ -353,3 +353,34 @@ test('voiding a remaining receivable keeps wallet receipts and unblocks a new se
   assert.equal(normalizeTransaction(snapshot('device-' + sessionId, transaction)).amount, 12000);
   assert.ok((await startSession('first', secret, 'CARD01')).allowed);
 });
+
+test('an opted-in station freezes its scale and bills the wallet without scaling recorded measurements', async () => {
+  const previous = process.env.EV_SCALED_BILLING_STATION_ID;
+  const { energyReport, energyWindow } = require('../src/models/energyReport');
+  const { normalizeTransaction } = require('../src/models/transactionReport');
+  try {
+    process.env.EV_SCALED_BILLING_STATION_ID = 'station';
+    documents.Stations.station.price_per_kwh = 40000;
+    const { sessionId } = await startSession('first', secret, 'CARD01');
+    delete process.env.EV_SCALED_BILLING_STATION_ID;
+    const stop = { relayClosed: false, energyKwh: 0.016 / 1000 / 60, elapsedSec: 60, reason: 'user_stop' };
+    const result = await stopSession('first', secret, sessionId, stop);
+    assert.equal(result.receipt.totalVnd, 4667);
+    assert.equal(result.receipt.collectedVnd, 4667);
+    assert.equal(result.receipt.energyKwh, stop.energyKwh);
+    assert.ok(Math.abs(result.receipt.billedEnergyKwh - 7 / 60) < 1e-9);
+    assert.equal(documents.Users.user.wallet_balance, 15333);
+    const transaction = documents.Transactions['device-' + sessionId];
+    assert.equal(transaction.energy_kwh, stop.energyKwh);
+    const report = normalizeTransaction(snapshot('device-' + sessionId, transaction));
+    assert.equal(report.category, 'chargingConfirmed');
+    assert.equal(report.amount, 4667);
+    const session = documents.ChargingSessions[sessionId];
+    assert.equal(energyReport([snapshot(sessionId, session)], energyWindow(7, Date.now() + 1000)).totalKWh, stop.energyKwh);
+    await stopSession('first', secret, sessionId, stop);
+    assert.equal(documents.Users.user.wallet_balance, 15333);
+  } finally {
+    if (previous === undefined) delete process.env.EV_SCALED_BILLING_STATION_ID;
+    else process.env.EV_SCALED_BILLING_STATION_ID = previous;
+  }
+});

@@ -1,3 +1,4 @@
+const { billingEnergy } = require('../models/billingEnergy');
 const { sessionReceipt } = require('../models/sessionReceipt');
 const { paymentView } = require('../services/sessionInvoices');
 const timestamp = require('../models/timestamp');
@@ -14,6 +15,7 @@ function sessionView(doc) {
   return {
     id: doc.id, stationId, chargerId, status, startedAt: timestamp(startedAt),
     ...(data.authorizedAt ? { source: 'device', reason: data.reason ?? null,
+      ...(data.billingScale ? { billingScale: data.billingScale, billedEnergyKwh: billingEnergy(data) } : {}),
       energyKwh: data.energyKwh ?? null, elapsedSec: data.elapsedSec ?? null,
       voltage: data.voltage ?? null, current: data.current ?? null,
       powerW: data.powerW ?? null, pricePerKwh: data.pricePerKwh ?? null,
