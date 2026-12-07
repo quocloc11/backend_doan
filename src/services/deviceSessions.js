@@ -9,6 +9,7 @@ const { deviceState } = require('../models/deviceState');
 const chargers = db.collection.bind(db, 'Chargers');
 const sessions = db.collection.bind(db, 'ChargingSessions');
 const locks = db.collection.bind(db, 'ChargingUserLocks');
+const IDLE_HEARTBEAT_WRITE_INTERVAL_MS = 20_000;
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -30,6 +31,17 @@ async function registeredCharger(transaction, chargerId, token) {
   return { ref, data };
 }
 
+function persistChargerHeartbeat(tx, ref, previous, next, now) {
+  const fields = ['voltage', 'simulatedVoltage', 'current', 'temperature', 'powerW'];
+  const sensorAvailabilityChanged = fields.some(field => Number.isFinite(previous[field]) !== Number.isFinite(next[field]));
+  const lastSeen = Date.parse(timestamp(previous.lastSeenAt));
+  const idleAndStable = !previous.activeSessionId && next.relayClosed === false &&
+    previous.relayClosed === false && previous.status === next.status && !sensorAvailabilityChanged;
+  if (idleAndStable && Number.isFinite(lastSeen) && now.getTime() - lastSeen < IDLE_HEARTBEAT_WRITE_INTERVAL_MS) return;
+
+  tx.update(ref, { ...next, lastSeenAt: now, updatedAt: now });
+}
+
 async function heartbeat(chargerId, token, reading) {
   const { relayClosed, voltage = null, simulatedVoltage = null, current = null, temperature = null, powerW = null, energyKwh = null, elapsedSec = null } = reading;
   return db.runTransaction(async tx => {
@@ -38,7 +50,7 @@ async function heartbeat(chargerId, token, reading) {
     if (data.monitoringOnly === true) {
       if (data.activeSessionId) fail(409, 'Trụ giám sát đang có phiên do backend quản lý.');
       const status = data.status === 'faulted' ? 'faulted' : relayClosed ? 'charging' : 'available';
-      tx.update(ref, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, lastSeenAt: now, updatedAt: now, status });
+      persistChargerHeartbeat(tx, ref, data, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, status }, now);
       return { sessionId: null, stopRequested: false };
     }
     const sessionId = data.activeSessionId || null;
@@ -58,7 +70,7 @@ async function heartbeat(chargerId, token, reading) {
       tx.update(sessionRef, { ...measurements, updatedAt: now,
         ...(session.status === 'active' ? { status: 'charging', startedAt: now } : {}) });
     }
-    tx.update(ref, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, lastSeenAt: now, updatedAt: now, status });
+    persistChargerHeartbeat(tx, ref, data, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, status }, now);
     return { sessionId, stopRequested: Boolean(session?.stopRequestedAt) || status === 'faulted' || (relayClosed && !sessionId) };
   });
 }

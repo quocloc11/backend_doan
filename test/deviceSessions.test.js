@@ -425,3 +425,37 @@ test('a session that actually started cannot be cancelled as a reservation', asy
   await assert.rejects(cancelUnstartedSession(sessionId, 'admin'), /chưa ghi nhận sạc/);
   assert.equal(documents.ChargingUserLocks.user.sessionId, sessionId);
 });
+
+test('idle heartbeats coalesce writes without delaying relay transitions or stop commands', async () => {
+  const firstSeen = new Date(Date.now() - 10_000);
+  const charger = documents.Chargers.first;
+  Object.assign(charger, { lastSeenAt: firstSeen, voltage: 0.85 });
+  await heartbeat('first', secret, { relayClosed: false, voltage: 0.86 });
+  assert.equal(documents.Chargers.first.lastSeenAt, firstSeen);
+  assert.equal(documents.Chargers.first.voltage, 0.85);
+
+  documents.Chargers.first.lastSeenAt = new Date(Date.now() - 20_000);
+  await heartbeat('first', secret, { relayClosed: false, voltage: 0.86 });
+  assert.equal(documents.Chargers.first.voltage, 0.86);
+  assert.equal(deviceState(documents.Chargers.first).offline, false);
+  await heartbeat('first', secret, { relayClosed: false });
+  assert.equal(documents.Chargers.first.voltage, null);
+
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  await heartbeat('first', secret, { relayClosed: true });
+  assert.equal(documents.Chargers.first.relayClosed, true);
+  await requestStop(sessionId, 'admin');
+  assert.equal((await heartbeat('first', secret, { relayClosed: true })).stopRequested, true);
+  await stopSession('first', secret, sessionId, { relayClosed: false, energyKwh: 0, reason: 'admin_remote' });
+  assert.equal(documents.Chargers.first.relayClosed, false);
+});
+
+test('monitoring-only heartbeat throttles stable idle samples and records transitions immediately', async () => {
+  Object.assign(documents.Chargers.first, { monitoringOnly: true, voltage: 0.8 });
+  await heartbeat('first', secret, { relayClosed: false, voltage: 0.81 });
+  assert.equal(documents.Chargers.first.voltage, 0.8);
+  await heartbeat('first', secret, { relayClosed: true, voltage: 3.1 });
+  assert.equal(documents.Chargers.first.status, 'charging');
+  await heartbeat('first', secret, { relayClosed: false, voltage: 0.81 });
+  assert.equal(documents.Chargers.first.status, 'available');
+});
