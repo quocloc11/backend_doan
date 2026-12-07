@@ -17,6 +17,7 @@ function sessionView(doc) {
     ...(data.authorizedAt ? { source: 'device', reason: data.reason ?? null,
       ...(data.billingScale ? { billingScale: data.billingScale, billedEnergyKwh: billingEnergy(data) } : {}),
       energyKwh: data.energyKwh ?? null, elapsedSec: data.elapsedSec ?? null,
+      ...(Number.isFinite(data.simulatedVoltage) ? { simulatedVoltage: data.simulatedVoltage } : {}),
       voltage: data.voltage ?? null, current: data.current ?? null,
       powerW: data.powerW ?? null, pricePerKwh: data.pricePerKwh ?? null,
       cost: data.cost ?? null, chargedAmount: data.chargedAmount ?? null,

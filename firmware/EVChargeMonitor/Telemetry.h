@@ -38,7 +38,10 @@ inline void telemetryWorker(void *) {
     if (WiFi.status() == WL_CONNECTED && xQueueReceive(telemetryQueue, &sample, 0) == pdTRUE) {
       JsonDocument payload, response;
       payload["relayClosed"] = sample.relayClosed;
-      if (isfinite(sample.voltage)) payload["voltage"] = sample.voltage;
+      if (isfinite(sample.voltage)) {
+        payload["voltage"] = sample.voltage;
+        payload["simulatedVoltage"] = sample.voltage * 70.6f;
+      }
       if (isfinite(sample.current)) payload["current"] = sample.current;
       if (isfinite(sample.powerW)) payload["powerW"] = sample.powerW;
       if (isfinite(sample.energyKwh)) payload["energyKwh"] = sample.energyKwh;

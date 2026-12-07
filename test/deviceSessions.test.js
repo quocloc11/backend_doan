@@ -384,3 +384,15 @@ test('an opted-in station freezes its scale and bills the wallet without scaling
     else process.env.EV_SCALED_BILLING_STATION_ID = previous;
   }
 });
+
+test('ESP32 simulated voltage is exposed separately from physical measurements', async () => {
+  const { sessionView } = require('../src/routes/sessionData');
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  await heartbeat('first', secret, { relayClosed: true, voltage: 3.116, simulatedVoltage: 219.9896, current: 0.0052 });
+  const view = sessionView(snapshot(sessionId, documents.ChargingSessions[sessionId]));
+  assert.equal(view.voltage, 3.116);
+  assert.equal(view.simulatedVoltage, 219.9896);
+  assert.equal(deviceState(documents.Chargers.first).simulatedVoltage, 219.9896);
+  await heartbeat('first', secret, { relayClosed: false, voltage: 0.8 });
+  assert.equal(deviceState(documents.Chargers.first).simulatedVoltage, undefined);
+});

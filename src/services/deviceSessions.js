@@ -30,14 +30,14 @@ async function registeredCharger(transaction, chargerId, token) {
 }
 
 async function heartbeat(chargerId, token, reading) {
-  const { relayClosed, voltage = null, current = null, temperature = null, powerW = null, energyKwh = null, elapsedSec = null } = reading;
+  const { relayClosed, voltage = null, simulatedVoltage = null, current = null, temperature = null, powerW = null, energyKwh = null, elapsedSec = null } = reading;
   return db.runTransaction(async tx => {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
     const now = new Date();
     if (data.monitoringOnly === true) {
       if (data.activeSessionId) fail(409, 'Trụ giám sát đang có phiên do backend quản lý.');
       const status = data.status === 'faulted' ? 'faulted' : relayClosed ? 'charging' : 'available';
-      tx.update(ref, { relayClosed, voltage, current, temperature, powerW, lastSeenAt: now, updatedAt: now, status });
+      tx.update(ref, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, lastSeenAt: now, updatedAt: now, status });
       return { sessionId: null, stopRequested: false };
     }
     const sessionId = data.activeSessionId || null;
@@ -53,11 +53,11 @@ async function heartbeat(chargerId, token, reading) {
     const status = data.status === 'faulted' || unexpectedRelay ? 'faulted' : data.maintenance ? 'maintenance'
       : sessionId ? 'charging' : relayClosed ? 'faulted' : 'available';
     if (session && relayClosed && ['active', 'charging'].includes(session.status)) {
-      const measurements = { voltage, current, powerW, energyKwh, elapsedSec };
+      const measurements = { voltage, simulatedVoltage, current, powerW, energyKwh, elapsedSec };
       tx.update(sessionRef, { ...measurements, updatedAt: now,
         ...(session.status === 'active' ? { status: 'charging', startedAt: now } : {}) });
     }
-    tx.update(ref, { relayClosed, voltage, current, temperature, powerW, lastSeenAt: now, updatedAt: now, status });
+    tx.update(ref, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, lastSeenAt: now, updatedAt: now, status });
     return { sessionId, stopRequested: Boolean(session?.stopRequestedAt) || status === 'faulted' || (relayClosed && !sessionId) };
   });
 }
@@ -207,7 +207,7 @@ async function stopSession(chargerId, token, sessionId, reading) {
     tx.update(ref, {
       status: faulted ? 'faulted' : data.maintenance ? 'maintenance' : 'available',
       activeSessionId: null, relayClosed: false, lastSeenAt: now, updatedAt: now,
-      voltage: reading.voltage ?? null, current: reading.current ?? null, temperature: reading.temperature ?? null, powerW: null,
+      voltage: reading.voltage ?? null, simulatedVoltage: null, current: reading.current ?? null, temperature: reading.temperature ?? null, powerW: null,
     });
     if (lockData?.sessionId === sessionId) tx.delete(lock);
     if (session.overloadTestRequested === true) {
@@ -272,7 +272,7 @@ async function reportIdleFault(chargerId, token, eventId, reading) {
       temperature: reading.temperature ?? null, createdAt: now,
     });
     tx.update(ref, { status: 'faulted', relayClosed: false, lastSeenAt: now, updatedAt: now,
-      voltage: reading.voltage ?? null, current: reading.current ?? null, temperature: reading.temperature ?? null });
+      voltage: reading.voltage ?? null, simulatedVoltage: null, current: reading.current ?? null, temperature: reading.temperature ?? null });
   });
 }
 

@@ -3,7 +3,7 @@ const { validId } = require('./sessionData');
 const { deviceReceipt, heartbeat, startSession, stopSession, reportIdleFault, faultReasons } = require('../services/deviceSessions');
 
 function validSensors(reading) {
-  return ['voltage', 'current', 'temperature', 'powerW', 'energyKwh', 'elapsedSec']
+  return ['voltage', 'simulatedVoltage', 'current', 'temperature', 'powerW', 'energyKwh', 'elapsedSec']
     .every(field => reading[field] == null || (typeof reading[field] === 'number' && Number.isFinite(reading[field])));
 }
 
