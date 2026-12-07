@@ -7,7 +7,8 @@
     "seed:accounts": "node scripts/seed-accounts.js",
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "audit:firestore": "node scripts/audit-firestore.js"
+    "audit:firestore": "node scripts/audit-firestore.js",
+    "check:session-start": "node scripts/check-session-start.js"
   },
   "keywords": [],
   "author": "",

@@ -15,7 +15,7 @@ Các giá trị có thể hiển thị 0 hoặc gần 0 khi không có nguồn �
 Mặc định ESP32 vẫn chạy giám sát theo các bước trên. Để thử phiên thật, chỉ thử từng trụ với tải DC mô hình, sau khi đã kiểm tra biến thể firmware bằng Arduino IDE. Cài thêm thư viện **ArduinoJson 7**. Chế độ phiên dùng UID vật lý, bỏ danh sách người dùng cứng và không chạy nút mô phỏng quá tải. Số đo và cơ chế ngắt tại chỗ vẫn chạy trong vòng lặp chính. HTTP chạy riêng.
 
 1. Đặt `deviceProtocol: "v2"` trong document Stations của trạm. Trên riêng trụ đã chọn, đặt `monitoringOnly: false`, giữ `deviceManaged: true` và hash đã ghép. Trụ còn lại có thể tiếp tục gửi dữ liệu giám sát.
-2. Thêm `#define ENABLE_BACKEND_SESSIONS 1` vào TelemetryConfig.h của trụ đó, Verify rồi Upload. Dùng Serial Monitor 115200. Khi quẹt thẻ, dòng `[rfid-uid]` in UID. Liên kết UID đó với tài khoản qua Hồ sơ App. Tài khoản thử vẫn cần ví tối thiểu 10.000 đ để bắt đầu theo chính sách hiện tại.
+2. Thêm `#define ENABLE_BACKEND_SESSIONS 1` vào TelemetryConfig.h của trụ đó, Verify rồi Upload. Dùng Serial Monitor 115200. Khi quẹt thẻ, dòng `[rfid-uid]` in UID. Liên kết UID đó với tài khoản qua Hồ sơ App. Chế độ thu từ ví yêu cầu số dư tối thiểu 10.000 đ. Chế độ VietQR trực tiếp cần cấu hình thanh toán hợp lệ.
 3. Quẹt thẻ đã liên kết, chờ `[session-start] HTTP 201`. Mở App bằng tài khoản đó và chọn phiên trên Trang chủ hoặc trong chi tiết trạm. Xem thời gian, công suất W và điện năng kWh. Quẹt lại cùng thẻ để dừng rồi đợi `[session-stop] HTTP 200`. Việc gửi lại cùng ID phiên không tạo giao dịch mới. Nếu mất điện giữa phiên khi chưa lưu bản tin Stop, firmware giữ phiên để đối soát và chặn phiên mới. Cần kiểm tra sổ phiên trước khi can thiệp. Không ước tính lại số điện đã mất.
 4. Khi cấu hình QR hợp lệ, chế độ mặc định trừ ví rồi tạo QR cho phần còn phải trả. Đặt `EV_SESSION_PAYMENT_MODE=qr` nếu muốn QR cho toàn bộ phí dương. Kết quả bằng 0 đ không tạo QR. Với tải LED vài mW và phiên ngắn thì 0 đ là bình thường.
 5. Backend đọc `EV_QR_BANK`, `EV_QR_ACCOUNT` và `EV_QR_WEBHOOK_TOKEN` (ít nhất 32 ký tự). QR VietQR chỉ cung cấp thông tin chuyển khoản. Gateway đáng tin cậy của bạn phải xác thực thông báo ngân hàng và gọi `POST /api/payment/session-webhook` kèm Bearer token và JSON `{ "code": "<nội dung QR>", "amount": 2000, "reference": "<mã giao dịch ngân hàng>" }`. Số tiền phải bằng khoản còn lại. Webhook từ gateway này cần cấu hình/tích hợp riêng, khác webhook nạp ví hiện hành. Dùng môi trường thử nghiệm trước, không ghi token vào Git. Doanh thu chỉ cộng số tiền đã thực thu; khi webhook xác nhận, App tự bỏ QR ở lần cập nhật tiếp theo.
@@ -27,3 +27,15 @@ Admin > Giám sát tải sạc đọc công suất các trụ có dữ liệu m�
 Khi phiên RFID v2 dừng, ESP32 ngắt relay tại chỗ rồi gửi kết quả về backend. Trong lúc chưa có phản hồi màn hình báo đang chốt. Khi backend trả hóa đơn, TFT hiện thời gian, kWh, tổng phí, đã thu và số còn phải trả. Nếu còn phải trả, TFT hiện mã đối soát và hướng dẫn mở App để quét QR. Trong thời gian hiển thị hóa đơn, trụ hỏi lại trạng thái xác nhận qua API chỉ dành cho chính trụ đó. Nếu đã xác nhận, TFT hiện đã thanh toán. QR hiển thị trên App, còn TFT hiển thị số tiền và mã.
 
 Xem lại hóa đơn bất cứ lúc nào trong App > Lịch sử sạc. Tiền trừ ví và tiền QR có ngày thực thu riêng trong Firestore. Doanh thu lọc theo giờ Việt Nam và chỉ cộng phần thực thu nằm trong kỳ. Kết quả bằng 0 đồng được hiển thị là không phát sinh phí. Thử thu tiền bằng fixture trên Emulator trước khi kết nối gateway thật.
+
+## Kiểm tra khi TFT báo backend từ chối sạc
+
+Trong Git Bash của backend, với cùng cấu hình Firestore và thanh toán đang dùng khi chạy server:
+
+```bash
+npm.cmd run check:session-start -- <ID-document-trong-Chargers> <UID-RFID>
+```
+
+Thay các tham số bằng giá trị thật, bỏ dấu ngoặc góc. Lệnh chỉ đọc Firestore và in điều kiện đầu tiên đang chặn mở phiên. Lệnh không xác thực khóa ESP32, không tạo phiên và không điều khiển relay. Backend in lý do từ chối tại dòng `[session-start]` trong terminal. Nếu đã nạp sketch mới, Serial Monitor cũng nhận được lý do từ backend.
+
+Nếu backend ghi nhận relay đóng khi chưa có phiên, Admin sẽ có cảnh báo `relay_closed_without_session`. Trạng thái lỗi tiếp tục chặn mở phiên cho đến khi người vận hành kiểm tra thiết bị và xử lý sự cố.

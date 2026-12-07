@@ -37,7 +37,7 @@ inline int sendDeviceRequest(const String& url, const String& authorization,
   http.addHeader("Content-Type", "application/json");
   http.addHeader("Authorization", authorization);
   const int status = body.length() ? http.POST(body) : http.GET();
-  if (status >= 200 && status < 300) deserializeJson(reply, http.getString());
+  if (status >= 200 && status < 500) deserializeJson(reply, http.getString());
   http.end();
   return status;
 }
@@ -145,7 +145,8 @@ inline void processSessionRequests(const String& base, const String& auth) {
     xQueueOverwrite(startJobs, &start);
     return;
   }
-  Serial.printf("[session-start] HTTP %d\n", status);
+  const char* message = response["message"] | "";
+  Serial.printf("[session-start] HTTP %d%s%.180s\n", status, message[0] ? " - " : "", message);
   xQueueOverwrite(startReplies, &result);
 }
 

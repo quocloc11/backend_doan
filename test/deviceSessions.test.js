@@ -245,3 +245,27 @@ test('cloud top-up credits the exact amount once after a verified callback', asy
     }
   }
 });
+
+test('an unexpected closed relay records one alert and keeps the charger blocked', async () => {
+  assert.equal((await heartbeat('first', secret, { relayClosed: true, voltage: 3.1 })).stopRequested, true);
+  await heartbeat('first', secret, { relayClosed: true });
+  await heartbeat('first', secret, { relayClosed: false });
+  assert.equal(documents.Chargers.first.status, 'faulted');
+  const alerts = Object.values(documents.DeviceAlerts);
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].reason, 'relay_closed_without_session');
+  assert.equal(alerts[0].chargerId, 'first');
+  await assert.rejects(startSession('first', secret, 'CARD01'), /faulted/);
+});
+
+test('start diagnostics do not reserve a session and identify the next blocking condition', async () => {
+  const { checkStart } = require('../src/services/deviceSessions');
+  const before = structuredClone(documents);
+  assert.equal((await checkStart('first', 'CARD01')).allowed, true);
+  assert.deepEqual(documents, before);
+  documents.Chargers.first.status = 'faulted';
+  await assert.rejects(checkStart('first', 'CARD01'), /faulted/);
+  documents.Chargers.first.status = 'available';
+  await assert.rejects(checkStart('first', 'UNKNOWN'), /Thẻ RFID/);
+  await assert.rejects(startSession('first', secret, 'UNKNOWN'), /Thẻ RFID/);
+});

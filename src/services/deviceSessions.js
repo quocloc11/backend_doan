@@ -42,7 +42,14 @@ async function heartbeat(chargerId, token, reading) {
     const sessionId = data.activeSessionId || null;
     const sessionRef = sessionId ? sessions().doc(sessionId) : null;
     const session = sessionRef ? (await tx.get(sessionRef)).data() : null;
-    const status = data.status === 'faulted' ? 'faulted' : data.maintenance ? 'maintenance'
+    const unexpectedRelay = relayClosed && !sessionId && data.status !== 'faulted';
+    if (unexpectedRelay) {
+      tx.create(db.collection('DeviceAlerts').doc(), {
+        stationId: data.stationId, chargerId, reason: 'relay_closed_without_session',
+        voltage, current, temperature, createdAt: now,
+      });
+    }
+    const status = data.status === 'faulted' || unexpectedRelay ? 'faulted' : data.maintenance ? 'maintenance'
       : sessionId ? 'charging' : relayClosed ? 'faulted' : 'available';
     if (session && relayClosed && ['active', 'charging'].includes(session.status)) {
       const measurements = { voltage, current, powerW, energyKwh, elapsedSec };
@@ -54,45 +61,66 @@ async function heartbeat(chargerId, token, reading) {
   });
 }
 
+async function validateStart(tx, data, uid) {
+  if (data.status === 'faulted') fail(409, 'Trụ sạc chưa sẵn sàng: đang khóa do trạng thái lỗi (faulted).');
+  if (data.monitoringOnly === true) fail(409, 'Trụ sạc chưa sẵn sàng: đang ở chế độ chỉ giám sát.');
+  if (data.maintenance) fail(409, 'Trụ đang bảo trì.');
+  if (data.activeSessionId) fail(409, 'Trụ đã có phiên sạc đang mở.');
+  if (deviceState(data).offline) fail(409, 'Trụ sạc chưa sẵn sàng: heartbeat đã hết hạn.');
+  if (data.relayClosed !== false) fail(409, 'Chưa xác nhận relay đã ngắt.');
+  if (!['available', 'online'].includes(data.status)) fail(409, 'Trụ sạc chưa sẵn sàng.');
+  const station = (await tx.get(db.collection('Stations').doc(data.stationId))).data();
+  if (station?.deviceProtocol !== 'v2' || !['active', 'available', 'online'].includes(String(station.status).toLowerCase())) {
+    fail(409, 'Trạm sạc chưa sẵn sàng.');
+  }
+  const price = Number(station.price_per_kwh);
+  if (!Number.isSafeInteger(price) || price <= 0) fail(409, 'Trạm chưa có đơn giá hợp lệ.');
+
+  const cards = await tx.get(db.collection('Rfids').where('rfid_uid', '==', uid));
+  if (cards.size !== 1) fail(403, 'Thẻ RFID chưa được liên kết hợp lệ.');
+  const card = cards.docs[0].data();
+  if (card.locked === true) fail(403, 'Thẻ RFID đã bị khóa.');
+  if (typeof card.user_id !== 'string' || !card.user_id.trim() || card.user_id.includes('/') ||
+      ['.', '..'].includes(card.user_id) || Buffer.byteLength(card.user_id) > 1500) {
+    fail(403, 'Bản ghi RFID thiếu ID tài khoản hợp lệ.');
+  }
+  const userRef = db.collection('Users').doc(card.user_id);
+  const lock = locks().doc(card.user_id);
+  const user = (await tx.get(userRef)).data();
+  const paymentMode = process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet';
+  if (paymentMode === 'qr' && !invoiceConfig()?.bin) fail(409, 'Cấu hình VietQR chưa hợp lệ. Kiểm tra ngân hàng, số tài khoản và token webhook.');
+  if (!user) fail(403, 'Không tìm thấy tài khoản của thẻ.');
+  if (paymentMode === 'wallet' && (!Number.isSafeInteger(user.wallet_balance) || user.wallet_balance < 10000)) {
+    fail(403, 'Số dư ví phải từ 10.000 VND.');
+  }
+  if ((await tx.get(lock)).exists) fail(409, 'Tài khoản đang có phiên sạc khác.');
+  const existingInvoices = await tx.get(sessions().where('userId', '==', card.user_id));
+  if (existingInvoices.docs.some(doc => doc.data().amountDue > 0)) fail(409, 'Tài khoản còn phiên chưa thanh toán.');
+  return { card, lock, price, paymentMode };
+}
+
+async function checkStart(chargerId, uid) {
+  return db.runTransaction(async tx => {
+    const data = (await tx.get(chargers().doc(chargerId))).data();
+    if (!data) fail(404, 'Không tìm thấy trụ.');
+    if (data.deviceManaged !== true) fail(409, 'Trụ chưa được ghép thiết bị.');
+    const { price, paymentMode } = await validateStart(tx, data, uid);
+    return { allowed: true, pricePerKwh: price, paymentMode };
+  }, { readOnly: true });
+}
+
 async function startSession(chargerId, token, uid, requestId) {
   const session = sessions().doc();
   return db.runTransaction(async tx => {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
-    if (requestId && data.activeSessionId && data.monitoringOnly !== true) {
+    if (requestId && data.activeSessionId && data.monitoringOnly !== true && data.status !== 'faulted') {
       const current = (await tx.get(sessions().doc(data.activeSessionId))).data();
       if (current?.requestId === requestId && current.rfidUid === uid && current.status === 'active' &&
           data.relayClosed === false && !current.stopRequestedAt && !data.maintenance && !deviceState(data).offline) {
         return { sessionId: data.activeSessionId, allowed: true, pricePerKwh: current.pricePerKwh };
       }
     }
-    if (data.monitoringOnly === true || data.maintenance || !['available', 'online'].includes(data.status) || data.activeSessionId ||
-        deviceState(data).offline || data.relayClosed !== false) {
-      fail(409, 'Trụ sạc chưa sẵn sàng hoặc đang bảo trì.');
-    }
-
-    const station = (await tx.get(db.collection('Stations').doc(data.stationId))).data();
-    if (station?.deviceProtocol !== 'v2' || !['active', 'available', 'online'].includes(String(station.status).toLowerCase())) {
-      fail(409, 'Trạm sạc chưa sẵn sàng.');
-    }
-    const price = Number(station.price_per_kwh);
-    if (!Number.isSafeInteger(price) || price <= 0) fail(409, 'Trạm chưa có đơn giá hợp lệ.');
-
-    const cards = await tx.get(db.collection('Rfids').where('rfid_uid', '==', uid));
-    if (cards.size !== 1) fail(403, 'Thẻ RFID chưa được liên kết hợp lệ.');
-    const card = cards.docs[0].data();
-    if (card.locked === true) fail(403, 'Thẻ RFID đã bị khóa.');
-    const userRef = db.collection('Users').doc(card.user_id);
-    const lock = locks().doc(card.user_id);
-    const user = (await tx.get(userRef)).data();
-    const paymentMode = process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet';
-    if (paymentMode === 'qr' && !invoiceConfig()) fail(409, 'Trạm chưa cấu hình thanh toán QR.');
-    if (!user) fail(403, 'Không tìm thấy tài khoản của thẻ.');
-    if (paymentMode === 'wallet' && (!Number.isSafeInteger(user.wallet_balance) || user.wallet_balance < 10000)) {
-      fail(403, 'Số dư ví phải từ 10.000 VND.');
-    }
-    if ((await tx.get(lock)).exists) fail(409, 'Tài khoản đang có phiên sạc khác.');
-    const existingInvoices = await tx.get(sessions().where('userId', '==', card.user_id));
-    if (existingInvoices.docs.some(doc => doc.data().amountDue > 0)) fail(409, 'Tài khoản còn phiên chưa thanh toán.');
+    const { card, lock, price, paymentMode } = await validateStart(tx, data, uid);
 
     const now = new Date();
     tx.create(lock, { sessionId: session.id });
@@ -220,4 +248,4 @@ async function reportIdleFault(chargerId, token, eventId, reading) {
   });
 }
 
-module.exports = { deviceReceipt, heartbeat, startSession, stopSession, requestStop, reportIdleFault, faultReasons };
+module.exports = { checkStart, deviceReceipt, heartbeat, startSession, stopSession, requestStop, reportIdleFault, faultReasons };

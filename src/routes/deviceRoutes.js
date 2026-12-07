@@ -27,8 +27,15 @@ router.post('/chargers/:chargerId/start', async (req, res) => {
   if (requestId !== undefined && (typeof requestId !== 'string' || !/^[a-z0-9-]{8,64}$/i.test(requestId))) {
     return res.status(400).json({ allowed: false, message: 'Mã yêu cầu phiên không hợp lệ.' });
   }
-  const data = await startSession(req.params.chargerId, req.deviceToken, uid.trim().toUpperCase(), requestId);
-  res.status(201).json({ success: true, data });
+  try {
+    const data = await startSession(req.params.chargerId, req.deviceToken, uid.trim().toUpperCase(), requestId);
+    return res.status(201).json({ success: true, data });
+  } catch (error) {
+    if ([401, 403, 409].includes(error.status)) {
+      console.warn('[session-start]', req.params.chargerId, error.status, error.message);
+    }
+    throw error;
+  }
 });
 
 router.post('/chargers/:chargerId/sessions/:sessionId/stop', async (req, res) => {
