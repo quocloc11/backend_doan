@@ -282,3 +282,36 @@ test('a low-energy session preserves measured electricity when its VND cost roun
   assert.equal(receipt.dueVnd, 0);
   assert.equal(payment, null);
 });
+
+test('remote overload test waits for the relay, records one result and does not flag a real overload', async () => {
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  await assert.rejects(requestStop(sessionId, 'admin', true), /relay đang đóng/);
+  await heartbeat('first', secret, { relayClosed: true });
+  await requestStop(sessionId, 'admin', true);
+  await requestStop(sessionId, 'other-admin', true);
+  const alert = documents.DeviceAlerts['overload-test-' + sessionId];
+  assert.equal(alert.requestedBy, 'admin');
+  assert.equal(alert.testStatus, 'pending');
+  assert.equal((await heartbeat('first', secret, { relayClosed: true })).stopRequested, true);
+  await assert.rejects(stopSession('first', secret, sessionId, { relayClosed: true }), /relay đã ngắt/);
+  assert.equal(documents.DeviceAlerts['overload-test-' + sessionId].testStatus, 'pending');
+  const reading = { relayClosed: false, energyKwh: 0.5, reason: 'admin_remote' };
+  await stopSession('first', secret, sessionId, reading);
+  await stopSession('first', secret, sessionId, reading);
+  assert.equal(documents.ChargingSessions[sessionId].reason, 'overload_test');
+  assert.equal(documents.ChargingSessions[sessionId].status, 'stopped');
+  assert.equal(documents.Chargers.first.status, 'available');
+  assert.equal(documents.DeviceAlerts['overload-test-' + sessionId].testStatus, 'confirmed');
+  assert.equal(Object.keys(documents.DeviceAlerts).length, 1);
+  assert.equal(Object.keys(documents.Transactions).length, 1);
+});
+
+test('a real fault during a test is logged separately and does not confirm the simulation', async () => {
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  await heartbeat('first', secret, { relayClosed: true });
+  await requestStop(sessionId, 'admin', true);
+  await stopSession('first', secret, sessionId, { relayClosed: false, energyKwh: 0, reason: 'overcurrent' });
+  assert.equal(documents.DeviceAlerts['overload-test-' + sessionId].testStatus, 'ended_other');
+  assert.equal(documents.DeviceAlerts['session-' + sessionId].reason, 'overcurrent');
+  assert.equal(documents.Chargers.first.status, 'faulted');
+});

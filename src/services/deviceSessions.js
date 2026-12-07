@@ -177,9 +177,11 @@ async function stopSession(chargerId, token, sessionId, reading) {
     const confirmed = Boolean(user) && (settledAmount > 0 || cost === 0);
 
     const now = new Date();
-    const reason = reading.reason === 'admin_remote' && !session.stopRequestedAt ? 'user_stop' : reading.reason;
+    const remoteStop = reading.reason === 'admin_remote' && Boolean(session.stopRequestedAt);
+    const reason = remoteStop && session.overloadTestRequested === true ? 'overload_test'
+      : reading.reason === 'admin_remote' && !remoteStop ? 'user_stop' : reading.reason;
     const faulted = faultReasons.has(reason);
-    const status = faulted ? 'faulted' : reason === 'admin_remote' ? 'stopped' : 'completed';
+    const status = faulted ? 'faulted' : remoteStop ? 'stopped' : 'completed';
 
     const startTime = session.startedAt && (typeof session.startedAt.toMillis === 'function'
       ? session.startedAt.toMillis() : new Date(session.startedAt).getTime());
@@ -204,6 +206,12 @@ async function stopSession(chargerId, token, sessionId, reading) {
       voltage: reading.voltage ?? null, current: reading.current ?? null, temperature: reading.temperature ?? null, powerW: null,
     });
     if (lockData?.sessionId === sessionId) tx.delete(lock);
+    if (session.overloadTestRequested === true) {
+      tx.update(db.collection('DeviceAlerts').doc('overload-test-' + sessionId), {
+        testStatus: reason === 'overload_test' ? 'confirmed' : 'ended_other',
+        resolvedAt: now, endReason: reason,
+      });
+    }
     if (faulted) {
       tx.create(db.collection('DeviceAlerts').doc('session-' + sessionId), {
         stationId: session.stationId, chargerId, sessionId, reason,
@@ -215,7 +223,7 @@ async function stopSession(chargerId, token, sessionId, reading) {
   });
 }
 
-async function requestStop(sessionId, userId) {
+async function requestStop(sessionId, userId, overloadTest = false) {
   const ref = sessions().doc(sessionId);
   return db.runTransaction(async tx => {
     const session = (await tx.get(ref)).data();
@@ -223,9 +231,25 @@ async function requestStop(sessionId, userId) {
     if (!['active', 'charging'].includes(session.status)) fail(409, 'Phiên sạc đã kết thúc.');
     const charger = (await tx.get(chargers().doc(session.chargerId))).data();
     if (!charger?.deviceManaged || charger.activeSessionId !== sessionId) fail(409, 'Thiết bị chưa hỗ trợ yêu cầu dừng.');
+    if (overloadTest) {
+      if (session.overloadTestRequested === true) return { sessionId, stopRequested: true };
+      if (session.stopRequestedAt) fail(409, 'Phiên đã có yêu cầu dừng.');
+      if (session.status !== 'charging' || charger.relayClosed !== true || charger.status !== 'charging' ||
+          charger.monitoringOnly === true || charger.maintenance || deviceState(charger).offline) {
+        fail(409, 'Kiểm thử cần trụ đang sạc, còn kết nối và relay đang đóng.');
+      }
+    }
     if (!session.stopRequestedAt) {
       const now = new Date();
-      tx.update(ref, { stopRequestedAt: now, stopRequestedBy: userId, updatedAt: now });
+      tx.update(ref, { stopRequestedAt: now, stopRequestedBy: userId, updatedAt: now,
+        ...(overloadTest ? { overloadTestRequested: true } : {}),
+      });
+      if (overloadTest) {
+        tx.create(db.collection('DeviceAlerts').doc('overload-test-' + sessionId), {
+          stationId: session.stationId, chargerId: session.chargerId, sessionId,
+          reason: 'overload_test', testStatus: 'pending', requestedBy: userId, createdAt: now,
+        });
+      }
     }
     return { sessionId, stopRequested: true };
   });

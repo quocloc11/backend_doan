@@ -314,6 +314,8 @@ test('device HTTP heartbeat requires its own credentials and v2 rejects legacy b
     assert.equal((await request(legacyPath, { method: 'POST', body: legacyBody })).status, 409);
   }
   assert.equal((await request('/admin/sessions/s1/remote-stop', { method: 'POST', auth: token('u1') })).status, 403);
+  assert.equal((await request('/admin/sessions/s1/overload-test', { method: 'POST' })).status, 401);
+  assert.equal((await request('/admin/sessions/s1/overload-test', { method: 'POST', auth: token('u1') })).status, 403);
 });
 
 test('energy and charger administration routes enforce roles and validate filters', async () => {

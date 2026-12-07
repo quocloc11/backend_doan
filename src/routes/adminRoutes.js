@@ -22,8 +22,10 @@ router.get('/alerts', async (req, res) => {
   const query = stationId ? collection.where('stationId', '==', stationId) : collection;
   const snapshot = await query.get();
   const alerts = snapshot.docs.map(doc => {
-    const { createdAt, ...alert } = doc.data();
-    return { ...alert, id: doc.id, createdAt: timestamp(createdAt) };
+    const { createdAt, resolvedAt, ...alert } = doc.data();
+    return { ...alert, id: doc.id, createdAt: timestamp(createdAt),
+      ...(resolvedAt ? { resolvedAt: timestamp(resolvedAt) } : {}),
+    };
   }).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, 100);
   return res.json({ success: true, data: alerts });
 });
@@ -63,6 +65,11 @@ router.patch('/chargers/:id/maintenance', async (req, res) => {
 router.post('/sessions/:id/remote-stop', async (req, res) => {
   if (!validId(req.params.id)) return res.sendStatus(400);
   res.status(202).json({ success: true, data: await requestStop(req.params.id, req.user.userId) });
+});
+
+router.post('/sessions/:id/overload-test', async (req, res) => {
+  if (!validId(req.params.id)) return res.sendStatus(400);
+  res.status(202).json({ success: true, data: await requestStop(req.params.id, req.user.userId, true) });
 });
 
 router.get('/energy-report', async (req, res) => {

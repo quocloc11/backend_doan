@@ -19,6 +19,7 @@ function sessionView(doc) {
       powerW: data.powerW ?? null, pricePerKwh: data.pricePerKwh ?? null,
       cost: data.cost ?? null, chargedAmount: data.chargedAmount ?? null,
       amountDue: data.amountDue ?? null, paymentStatus: data.paymentStatus ?? null, payment: paymentView(data), receipt: sessionReceipt(doc.id, data),
+      ...(data.overloadTestRequested === true ? { overloadTestRequested: true } : {}),
       stopRequestedAt: timestamp(data.stopRequestedAt) } : {}),
     endedAt: timestamp(endedAt), updatedAt: timestamp(updatedAt),
   };
