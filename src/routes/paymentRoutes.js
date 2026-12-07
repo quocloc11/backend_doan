@@ -1,6 +1,7 @@
 // src/routes/paymentRoutes.js
 const express = require('express');
 const router = express.Router();
+const emulatorOnly = require('../middlewares/emulatorOnly');
 const { confirmInvoice } = require('../services/sessionInvoices');
 router.post('/session-webhook', confirmInvoice);
 const paymentController = require('../controllers/paymentController');
@@ -9,14 +10,14 @@ const { verifyAccount, verifyToken } = require('../middlewares/authMiddleware');
 
 // === NHÓM API THANH TOÁN & NẠP VÍ ===
 // API tạo link nạp tiền (Cần đăng nhập)
-router.post('/create-topup-url', verifyAccount, paymentController.createTopUpUrl);
+router.post('/create-topup-url', emulatorOnly, verifyAccount, paymentController.createTopUpUrl);
 
 // API nhận Webhook từ cổng thanh toán (Không cần verify token vì do server ngân hàng gọi tới)
-router.post('/webhook', paymentController.paymentWebhook);
+router.post('/webhook', emulatorOnly, paymentController.paymentWebhook);
 
 
 // === NHÓM API RFID TRẠM SẠC ===
 // API xác thực thẻ RFID khi quẹt ở trụ sạc hoặc trên app (Cần đăng nhập hoặc xác thực từ phần cứng ESP32)
-router.post('/rfid/verify', verifyToken, rfidController.verifyRfidForCharging);
+router.post('/rfid/verify', emulatorOnly, verifyToken, rfidController.verifyRfidForCharging);
 
 module.exports = router;

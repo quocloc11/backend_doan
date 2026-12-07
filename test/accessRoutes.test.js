@@ -338,3 +338,27 @@ test('admin registers multiple chargers under one station and rejects duplicate 
   assert.equal(listing.totalCount, 2);
   assert.ok(listing.data.every(charger => charger.stationId === 'ST1' && charger.status === 'unknown'));
 });
+
+test('cloud mode blocks legacy device and wallet writes while keeping reads and device authentication', async () => {
+  const previous = process.env.FIRESTORE_MODE;
+  process.env.FIRESTORE_MODE = 'cloud';
+  try {
+    const beforeWrites = writes.length;
+    const routes = ['/stop', '/station/start', '/station/stop', '/station/rfid-scan', '/station/bind',
+      '/payment/webhook', '/payment/create-topup-url', '/payment/rfid/verify'];
+    for (const path of routes) {
+      assert.equal((await request(path, { method: 'POST', body: {} })).status, 503, path);
+    }
+    assert.equal((await request('/stations')).status, 200);
+    const profile = await request('/me', { auth: token('u1') }).then(response => response.json());
+    assert.equal(profile.data.topUpEnabled, false);
+    const heartbeat = await request('/device/chargers/managed/heartbeat', {
+      method: 'POST', body: { relayClosed: false },
+    });
+    assert.equal(heartbeat.status, 401);
+    assert.equal(writes.length, beforeWrites);
+  } finally {
+    if (previous === undefined) delete process.env.FIRESTORE_MODE;
+    else process.env.FIRESTORE_MODE = previous;
+  }
+});

@@ -23,13 +23,14 @@ const authService = {
     const hashedPassword = await bcrypt.hash(password, salt);
 
     // Lưu vào Firestore (🌟 Bổ sung thêm mặc định role: 'user' khi đăng ký mới)
+    const initialBalance = process.env.FIRESTORE_MODE === 'cloud' ? 0 : 500000;
     const newUserRef = await userRef.add({
       email: email.trim(),
       password: hashedPassword,
       full_name: full_name || 'Khách hàng EV',
       phone: phone || '',
       role: 'user', // Mặc định là user thường
-      wallet_balance: 500000,
+      wallet_balance: initialBalance,
       created_at: FieldValue.serverTimestamp()
     });
 
@@ -38,7 +39,7 @@ const authService = {
       email: email.trim(),
       full_name: full_name || 'Khách hàng EV',
       role: 'user',
-      wallet_balance: 500000
+      wallet_balance: initialBalance
     };
   },
 
@@ -55,12 +56,9 @@ const authService = {
       throw new Error('Email không tồn tại trong hệ thống!');
     }
 
-    let userData = null;
-    let userId = null;
-    snapshot.forEach(doc => {
-      userId = doc.id;
-      userData = doc.data();
-    });
+    if (snapshot.size > 1) throw new Error('Email trùng trong hệ thống. Vui lòng liên hệ quản trị viên.');
+    const userId = snapshot.docs[0].id;
+    const userData = snapshot.docs[0].data();
 
     // So sánh mật khẩu nhập vào với mật khẩu đã mã hóa trong DB
     if (typeof userData.password !== 'string' ||

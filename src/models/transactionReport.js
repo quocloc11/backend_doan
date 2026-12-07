@@ -35,7 +35,7 @@ function withinDate(date, dates) {
   return !dates?.bounded || (Date.parse(date) >= dates.from && Date.parse(date) < dates.until);
 }
 
-function normalize(doc, dates) {
+function normalizeTransaction(doc, dates) {
   const tx = doc.data();
   const billed = vndAmount(tx.cost);
   const requested = vndAmount(tx.amount);
@@ -80,7 +80,7 @@ function normalize(doc, dates) {
 }
 
 function transactionReport(documents, range, dates) {
-  const transactions = documents.map(doc => normalize(doc, dates))
+  const transactions = documents.map(doc => normalizeTransaction(doc, dates))
     .filter(tx => tx && withinDate(tx.date, dates))
     .filter(tx => tx.amount === null ? !range.bounded : tx.amount >= range.minAmount && tx.amount <= range.maxAmount)
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.id.localeCompare(b.id));
@@ -117,4 +117,4 @@ function transactionReport(documents, range, dates) {
   };
 }
 
-module.exports = { amountRange, dateRange, transactionReport, vndAmount };
+module.exports = { amountRange, dateRange, transactionReport, vndAmount, normalizeTransaction };

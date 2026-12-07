@@ -4,6 +4,7 @@ const { verifyAccount } = require('../middlewares/authMiddleware');
 const { chargingSessionsCollection } = require('../models/chargingSession');
 const { sessionView, validId } = require('./sessionData');
 const timestamp = require('../models/timestamp');
+const { normalizeTransaction } = require('../models/transactionReport');
 const { bindRfidForUser } = require('../controllers/rfidController');
 
 router.use(verifyAccount);
@@ -23,6 +24,7 @@ router.get('/', async (req, res) => {
   res.json({ success: true, data: {
     id: req.user.userId, role: req.user.role, email, full_name, phone,
     wallet_balance: wallet_balance || 0,
+    topUpEnabled: process.env.FIRESTORE_MODE !== 'cloud',
     rfid_cards: [...cards.values()],
   } });
 });
@@ -42,11 +44,13 @@ router.get('/transactions', async (req, res) => {
   const snapshot = await db.collection('Transactions').where('user_id', '==', req.user.userId).get();
   const data = snapshot.docs.map(doc => {
     const tx = doc.data();
+    const { category } = normalizeTransaction(doc);
+    const type = category === 'topup' ? 'topup' : category === 'unknown' ? 'unknown' : 'charging';
     return {
       id: doc.id, sessionId: tx.session_id, stationId: tx.station_id, stationName: tx.station_name || tx.station_id,
       date: timestamp(tx.date || tx.created_at), cost: tx.cost ?? tx.amount ?? 0,
       energyKwh: tx.energy_kwh ?? 0, durationMin: tx.duration_min ?? 0, cardId: tx.card_id,
-      status: tx.status, type: tx.transfer_content ? 'topup' : 'charging',
+      status: tx.status, type,
     };
   }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   res.json({ success: true, data });
