@@ -7,6 +7,8 @@ const timestamp = require('../models/timestamp');
 const { normalizeTransaction } = require('../models/transactionReport');
 const { bindRfidForUser } = require('../controllers/rfidController');
 
+const { topUpConfig } = require('../services/cloudTopups');
+
 router.use(verifyAccount);
 router.get('/', async (req, res) => {
   const { email, full_name, phone, wallet_balance, rfid_cards, rfidCards } = req.account;
@@ -24,7 +26,8 @@ router.get('/', async (req, res) => {
   res.json({ success: true, data: {
     id: req.user.userId, role: req.user.role, email, full_name, phone,
     wallet_balance: wallet_balance || 0,
-    topUpEnabled: process.env.FIRESTORE_MODE !== 'cloud',
+    topUpEnabled: process.env.FIRESTORE_MODE !== 'cloud' || Boolean(topUpConfig()),
+    topUpBankOnly: process.env.FIRESTORE_MODE === 'cloud',
     rfid_cards: [...cards.values()],
   } });
 });

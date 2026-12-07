@@ -149,6 +149,7 @@ test('direct QR closes the measured session without wallet debit until the autho
   const callbackToken = 'demo-token-that-is-at-least-32-characters';
   Object.assign(process.env, { EV_QR_BANK: 'MB', EV_QR_ACCOUNT: '123456789', EV_QR_WEBHOOK_TOKEN: callbackToken, EV_SESSION_PAYMENT_MODE: 'qr' });
   try {
+    documents.Users.user.wallet_balance = 0;
     const { paymentView, confirmInvoice } = require('../src/services/sessionInvoices');
     const id = (await startSession('first', secret, 'CARD01', 'request-test-01')).sessionId;
     assert.equal((await startSession('first', secret, 'CARD01', 'request-test-01')).sessionId, id);
@@ -162,13 +163,15 @@ test('direct QR closes the measured session without wallet debit until the autho
     assert.equal(closed.receipt.energyKwh, 0.5);
     assert.equal(closed.receipt.collectedVnd, 0);
     assert.equal(closed.receipt.dueVnd, 2000);
+    assert.ok(closed.payment.qr.size >= 21 && closed.payment.qr.size <= 57);
+    assert.equal(closed.payment.qr.hex.length, Math.ceil(closed.payment.qr.size ** 2 / 8) * 2);
     await assert.rejects(deviceReceipt('second', secret, id), /Không tìm thấy/);
     await assert.rejects(deviceReceipt('first', 'wrong', id), /xác thực/);
     assert.deepEqual(await deviceReceipt('first', secret, id), closed);
     const session = documents.ChargingSessions[id];
     assert.equal(session.paymentStatus, 'pending');
     assert.equal(session.amountDue, 2000);
-    assert.equal(documents.Users.user.wallet_balance, 20000);
+    assert.equal(documents.Users.user.wallet_balance, 0);
     assert.equal(documents.Transactions['device-' + id].settlement_status, 'unconfirmed');
     await assert.rejects(startSession('second', secret, 'CARD01'), /chưa thanh toán/);
     assert.match(paymentView(session).qrUrl, /amount=2000/);
@@ -188,16 +191,52 @@ test('direct QR closes the measured session without wallet debit until the autho
     const paid = await deviceReceipt('first', secret, id);
     assert.equal(paid.receipt.collectedVnd, 2000);
     assert.equal(paid.receipt.dueVnd, 0);
+    assert.equal(paid.payment, null);
     assert.equal(paid.receipt.paymentStatus, 'paid');
     assert.ok(paid.receipt.paidAt);
     assert.deepEqual(await stopSession('first', secret, id, stop), paid);
     assert.equal(paymentView(documents.ChargingSessions[id]), null);
-    assert.equal(documents.Users.user.wallet_balance, 20000);
+    assert.equal(documents.Users.user.wallet_balance, 0);
     assert.equal(Object.keys(documents.PaymentReceipts).length, 1);
   } finally {
     for (const [index, key] of keys.entries()) {
       if (originals[index] === undefined) delete process.env[key];
       else process.env[key] = originals[index];
+    }
+  }
+});
+
+test('cloud top-up credits the exact amount once after a verified callback', async () => {
+  const keys = ['FIRESTORE_MODE', 'EV_WALLET_TOPUP_ENABLED', 'EV_QR_BANK', 'EV_QR_ACCOUNT', 'EV_QR_WEBHOOK_TOKEN'];
+  const previous = keys.map(key => process.env[key]);
+  const callbackToken = 'authorized-cloud-topup-test-token';
+  Object.assign(process.env, { FIRESTORE_MODE: 'cloud', EV_WALLET_TOPUP_ENABLED: 'true',
+    EV_QR_BANK: '970422', EV_QR_ACCOUNT: '123456789', EV_QR_WEBHOOK_TOKEN: callbackToken });
+  try {
+    const { confirmCloudTopup } = require('../src/services/cloudTopups');
+    const code = 'NAP0123456789ABCDEF';
+    documents.Transactions = { [code]: {
+      user_id: 'user', transaction_type: 'topup', transfer_content: code, status: 'pending', amount: 12000,
+    } };
+    async function callback(authorization, fields = {}) {
+      let status;
+      const res = { status(value) { status = value; return this; }, json() { return status; } };
+      return confirmCloudTopup({ get: () => authorization, body: { code, amount: 12000, reference: 'bank-1', ...fields } }, res);
+    }
+    const auth = 'Bearer ' + callbackToken;
+    assert.equal(await callback(''), 401);
+    assert.equal(await callback(auth, { amount: 12001 }), 409);
+    assert.equal(documents.Users.user.wallet_balance, 20000);
+    assert.equal(await callback(auth), 200);
+    assert.equal(await callback(auth), 200);
+    assert.equal(await callback(auth, { reference: 'bank-2' }), 409);
+    assert.equal(documents.Users.user.wallet_balance, 32000);
+    assert.equal(documents.Transactions[code].status, 'success');
+    assert.equal(Object.keys(documents.PaymentReceipts).length, 1);
+  } finally {
+    for (const [index, key] of keys.entries()) {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
     }
   }
 });

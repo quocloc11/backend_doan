@@ -345,13 +345,14 @@ test('cloud mode blocks legacy device and wallet writes while keeping reads and 
   try {
     const beforeWrites = writes.length;
     const routes = ['/stop', '/station/start', '/station/stop', '/station/rfid-scan', '/station/bind',
-      '/payment/webhook', '/payment/create-topup-url', '/payment/rfid/verify'];
+      '/payment/webhook', '/payment/rfid/verify'];
     for (const path of routes) {
       assert.equal((await request(path, { method: 'POST', body: {} })).status, 503, path);
     }
     assert.equal((await request('/stations')).status, 200);
     const profile = await request('/me', { auth: token('u1') }).then(response => response.json());
     assert.equal(profile.data.topUpEnabled, false);
+    assert.equal((await request('/payment/create-topup-url', { auth: token('u1'), method: 'POST', body: { amount: 10000 } })).status, 503);
     const heartbeat = await request('/device/chargers/managed/heartbeat', {
       method: 'POST', body: { relayClosed: false },
     });

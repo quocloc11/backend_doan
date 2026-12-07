@@ -1,7 +1,7 @@
 const { createHash, timingSafeEqual } = require('node:crypto');
 const { db } = require('../config/firebase');
 const { sessionReceipt } = require('../models/sessionReceipt');
-const { invoiceConfig } = require('./sessionInvoices');
+const { invoiceConfig, paymentView } = require('./sessionInvoices');
 const { deviceState } = require('../models/deviceState');
 
 const chargers = db.collection.bind(db, 'Chargers');
@@ -84,15 +84,16 @@ async function startSession(chargerId, token, uid, requestId) {
     const userRef = db.collection('Users').doc(card.user_id);
     const lock = locks().doc(card.user_id);
     const user = (await tx.get(userRef)).data();
-    if (!user || !Number.isSafeInteger(user.wallet_balance) || user.wallet_balance < 10000) {
+    const paymentMode = process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet';
+    if (paymentMode === 'qr' && !invoiceConfig()) fail(409, 'Trạm chưa cấu hình thanh toán QR.');
+    if (!user) fail(403, 'Không tìm thấy tài khoản của thẻ.');
+    if (paymentMode === 'wallet' && (!Number.isSafeInteger(user.wallet_balance) || user.wallet_balance < 10000)) {
       fail(403, 'Số dư ví phải từ 10.000 VND.');
     }
     if ((await tx.get(lock)).exists) fail(409, 'Tài khoản đang có phiên sạc khác.');
     const existingInvoices = await tx.get(sessions().where('userId', '==', card.user_id));
     if (existingInvoices.docs.some(doc => doc.data().amountDue > 0)) fail(409, 'Tài khoản còn phiên chưa thanh toán.');
 
-    const paymentMode = process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet';
-    if (paymentMode === 'qr' && !invoiceConfig()) fail(409, 'Trạm chưa cấu hình thanh toán QR.');
     const now = new Date();
     tx.create(lock, { sessionId: session.id });
     tx.create(session, {
@@ -109,7 +110,7 @@ const finalStates = new Set(['completed', 'stopped', 'faulted', 'interrupted']);
 
 function stopResponse(sessionId, session) {
   return { sessionId, status: session.status, chargedAmount: session.chargedAmount ?? null,
-    receipt: sessionReceipt(sessionId, session) };
+    receipt: sessionReceipt(sessionId, session), payment: paymentView(session, true) };
 }
 
 async function deviceReceipt(chargerId, token, sessionId) {

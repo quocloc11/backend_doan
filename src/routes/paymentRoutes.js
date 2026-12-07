@@ -4,13 +4,16 @@ const router = express.Router();
 const emulatorOnly = require('../middlewares/emulatorOnly');
 const { confirmInvoice } = require('../services/sessionInvoices');
 router.post('/session-webhook', confirmInvoice);
+const { createCloudTopup, confirmCloudTopup } = require('../services/cloudTopups');
+router.post('/topup-webhook', confirmCloudTopup);
 const paymentController = require('../controllers/paymentController');
 const rfidController = require('../controllers/rfidController'); // Import controller RFID vừa tạo
 const { verifyAccount, verifyToken } = require('../middlewares/authMiddleware');
 
 // === NHÓM API THANH TOÁN & NẠP VÍ ===
 // API tạo link nạp tiền (Cần đăng nhập)
-router.post('/create-topup-url', emulatorOnly, verifyAccount, paymentController.createTopUpUrl);
+router.post('/create-topup-url', verifyAccount, (req, res) => process.env.FIRESTORE_MODE === 'cloud'
+  ? createCloudTopup(req, res) : paymentController.createTopUpUrl(req, res));
 
 // API nhận Webhook từ cổng thanh toán (Không cần verify token vì do server ngân hàng gọi tới)
 router.post('/webhook', emulatorOnly, paymentController.paymentWebhook);

@@ -1,30 +1,35 @@
 const { createHash, timingSafeEqual } = require('node:crypto');
+const { deviceQr, vietQrUrl } = require('../models/vietQr');
 const { db } = require('../config/firebase');
 
 function invoiceConfig() {
   const { EV_QR_BANK, EV_QR_ACCOUNT, EV_QR_WEBHOOK_TOKEN } = process.env;
   if (!/^[a-z0-9]+$/i.test(EV_QR_BANK || '') || !/^\d{5,20}$/.test(EV_QR_ACCOUNT || '') ||
       typeof EV_QR_WEBHOOK_TOKEN !== 'string' || EV_QR_WEBHOOK_TOKEN.length < 32) return null;
-  return { bank: EV_QR_BANK, account: EV_QR_ACCOUNT, token: EV_QR_WEBHOOK_TOKEN };
+  const bin = /^9704\d{2}$/.test(EV_QR_BANK) ? EV_QR_BANK : EV_QR_BANK.toUpperCase() === 'MB' ? '970422' : null;
+  return { bank: EV_QR_BANK, bin, account: EV_QR_ACCOUNT, token: EV_QR_WEBHOOK_TOKEN };
 }
 
-function paymentView(session) {
+function paymentView(session, forDevice = false) {
   if (!['pending', 'due'].includes(session.paymentStatus)) return null;
   const config = invoiceConfig();
   if (!config || !/^[a-z0-9]{1,30}$/i.test(session.paymentCode || '') ||
       !Number.isSafeInteger(session.amountDue) || session.amountDue <= 0) return null;
-  const query = new URLSearchParams({ amount: String(session.amountDue), addInfo: session.paymentCode });
   return { amount: session.amountDue, code: session.paymentCode,
-    qrUrl: `https://img.vietqr.io/image/${config.bank}-${config.account}-compact2.png?${query}` };
+    qrUrl: vietQrUrl(config, session.amountDue, session.paymentCode),
+    ...(forDevice ? { qr: deviceQr(config, session.amountDue, session.paymentCode) } : {}),
+  };
+}
+
+function authorizedCallback(req, config) {
+  if (!config) return false;
+  const incoming = Buffer.from(req.get('authorization') || '');
+  const expected = Buffer.from('Bearer ' + config.token);
+  return incoming.length === expected.length && timingSafeEqual(incoming, expected);
 }
 
 async function confirmInvoice(req, res) {
-  const config = invoiceConfig();
-  const incoming = Buffer.from(req.get('authorization') || '');
-  const expected = Buffer.from(config ? 'Bearer ' + config.token : '');
-  if (!config || incoming.length !== expected.length || !timingSafeEqual(incoming, expected)) {
-    return res.status(401).json({ success: false });
-  }
+  if (!authorizedCallback(req, invoiceConfig())) return res.status(401).json({ success: false });
   const { code, amount, reference } = req.body || {};
   if (typeof code !== 'string' || !/^EV[A-Za-z0-9]{1,24}$/.test(code) ||
       typeof reference !== 'string' || !reference.trim() || reference.length > 150 ||
@@ -33,7 +38,7 @@ async function confirmInvoice(req, res) {
   const sessionId = code.slice(2);
   const sessionRef = db.collection('ChargingSessions').doc(sessionId);
   const paymentRef = db.collection('Transactions').doc('device-' + sessionId);
-  const referenceId = createHash('sha256').update(reference).digest('hex');
+  const referenceId = createHash('sha256').update(reference.trim()).digest('hex');
   const receiptRef = db.collection('PaymentReceipts').doc(referenceId);
   const status = await db.runTransaction(async tx => {
     const session = (await tx.get(sessionRef)).data();
@@ -56,4 +61,4 @@ async function confirmInvoice(req, res) {
   return res.status(status).json({ success: status === 200 });
 }
 
-module.exports = { invoiceConfig, paymentView, confirmInvoice };
+module.exports = { invoiceConfig, paymentView, confirmInvoice, authorizedCallback };

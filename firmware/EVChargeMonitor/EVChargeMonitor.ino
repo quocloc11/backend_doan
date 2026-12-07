@@ -347,6 +347,39 @@ void drawReceiptScreen(const Receipt& receipt) {
   tft.setTextSize(2);
   tft.setCursor(12, 10);
   tft.print("HOA DON PHIEN SAC");
+  if (receipt.qrSize && receipt.dueVnd > 0) {
+    tft.setTextSize(1);
+    tft.setCursor(12, 52);
+    tft.printf("Thoi gian: %lu:%02lu", receipt.elapsedSec / 60, receipt.elapsedSec % 60);
+    tft.setCursor(12, 72);
+    tft.printf("Dien: %.6f kWh", receipt.energyKwh);
+    tft.setCursor(12, 92);
+    tft.printf("Tong: %lld d", (long long)receipt.totalVnd);
+    tft.setCursor(12, 112);
+    tft.printf("Da thu: %lld d", (long long)receipt.collectedVnd);
+    tft.setTextColor(ILI9341_YELLOW);
+    tft.setCursor(12, 136);
+    tft.printf("Con: %lld d", (long long)receipt.dueVnd);
+    tft.setCursor(12, 156);
+    tft.print("Quet QR bang app ngan hang");
+    const int scale = 150 / (receipt.qrSize + 8);
+    const int side = (receipt.qrSize + 8) * scale;
+    const int x = 166 + (150 - side) / 2;
+    const int y = 48;
+    tft.fillRect(x, y, side, side, ILI9341_WHITE);
+    for (int row = 0; row < receipt.qrSize; row++) {
+      for (int col = 0; col < receipt.qrSize; col++) {
+        const int index = row * receipt.qrSize + col;
+        if (receipt.qrBits[index / 8] & (0x80 >> (index % 8))) {
+          tft.fillRect(x + (col + 4) * scale, y + (row + 4) * scale, scale, scale, ILI9341_BLACK);
+        }
+      }
+    }
+    tft.setTextColor(ILI9341_WHITE);
+    tft.setCursor(12, 201);
+    tft.printf("Noi dung: %s", receipt.paymentCode);
+    return;
+  }
   tft.setCursor(12, 50);
   tft.printf("Thoi gian: %lu:%02lu", receipt.elapsedSec / 60, receipt.elapsedSec % 60);
   tft.setCursor(12, 77);

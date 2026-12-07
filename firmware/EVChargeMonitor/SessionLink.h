@@ -9,6 +9,9 @@
 struct StartJob { char uid[64]; char requestId[17]; };
 struct StartReply { char sessionId[64]; int status; };
 struct StopJob { char sessionId[64]; float energyKwh; float voltage; float current; unsigned long elapsedSec; char reason[24]; };
+constexpr size_t MAX_DEVICE_QR_SIZE = 57;
+constexpr size_t MAX_DEVICE_QR_BYTES = (MAX_DEVICE_QR_SIZE * MAX_DEVICE_QR_SIZE + 7) / 8;
+
 struct Receipt {
   char sessionId[64];
   char paymentCode[32];
@@ -16,6 +19,8 @@ struct Receipt {
   int64_t totalVnd, collectedVnd, dueVnd;
   unsigned long elapsedSec;
   float energyKwh;
+  uint8_t qrSize;
+  uint8_t qrBits[MAX_DEVICE_QR_BYTES];
   bool valid;
 };
 static QueueHandle_t startJobs, startReplies, stopJobs, stopReplies, remoteStops, receiptQueries, receiptUpdates;
@@ -36,6 +41,12 @@ inline int sendDeviceRequest(const String& url, const String& authorization,
   return status;
 }
 
+inline int qrHexDigit(char digit) {
+  if (digit >= '0' && digit <= '9') return digit - '0';
+  if (digit >= 'a' && digit <= 'f') return digit - 'a' + 10;
+  return -1;
+}
+
 inline Receipt parseReceipt(const JsonDocument& response, const char* sessionId) {
   Receipt result{};
   strlcpy(result.sessionId, sessionId, sizeof(result.sessionId));
@@ -49,6 +60,24 @@ inline Receipt parseReceipt(const JsonDocument& response, const char* sessionId)
   result.energyKwh = data["energyKwh"] | 0.0f;
   strlcpy(result.paymentStatus, data["paymentStatus"] | "", sizeof(result.paymentStatus));
   strlcpy(result.paymentCode, data["paymentCode"] | "", sizeof(result.paymentCode));
+  JsonVariantConst qr = response["data"]["payment"]["qr"];
+  const unsigned int size = qr["size"] | 0U;
+  const char* hex = qr["hex"] | "";
+  if (result.dueVnd > 0 && size >= 21 && size <= MAX_DEVICE_QR_SIZE && (size - 21) % 4 == 0) {
+    const size_t bytes = (size * size + 7) / 8;
+    if (strlen(hex) == bytes * 2) {
+      result.qrSize = size;
+      for (size_t index = 0; index < bytes; index++) {
+        const int high = qrHexDigit(hex[index * 2]);
+        const int low = qrHexDigit(hex[index * 2 + 1]);
+        if (high < 0 || low < 0) {
+          result.qrSize = 0;
+          break;
+        }
+        result.qrBits[index] = (high << 4) | low;
+      }
+    }
+  }
   result.valid = true;
   return result;
 }
@@ -60,7 +89,8 @@ inline void pollReceipt(const String& base, const String& auth) {
   if (sendDeviceRequest(base + "/sessions/" + latest.sessionId + "/receipt", auth, "", response) == 200) {
     const Receipt update = parseReceipt(response, latest.sessionId);
     if (update.valid && (strcmp(update.paymentStatus, latest.paymentStatus) != 0 ||
-        update.collectedVnd != latest.collectedVnd || update.dueVnd != latest.dueVnd)) {
+        update.collectedVnd != latest.collectedVnd || update.dueVnd != latest.dueVnd || update.qrSize != latest.qrSize ||
+        memcmp(update.qrBits, latest.qrBits, sizeof(update.qrBits)) != 0)) {
       xQueueOverwrite(receiptUpdates, &update);
     }
   }
