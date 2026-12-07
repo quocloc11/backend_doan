@@ -3,6 +3,7 @@ const { createHash, timingSafeEqual } = require('node:crypto');
 const { db } = require('../config/firebase');
 const { sessionReceipt } = require('../models/sessionReceipt');
 const { invoiceConfig, paymentView } = require('./sessionInvoices');
+const timestamp = require('../models/timestamp');
 const { deviceState } = require('../models/deviceState');
 
 const chargers = db.collection.bind(db, 'Chargers');
@@ -51,7 +52,7 @@ async function heartbeat(chargerId, token, reading) {
       });
     }
     const status = data.status === 'faulted' || unexpectedRelay ? 'faulted' : data.maintenance ? 'maintenance'
-      : sessionId ? 'charging' : relayClosed ? 'faulted' : 'available';
+      : sessionId ? relayClosed ? 'charging' : 'reserved' : relayClosed ? 'faulted' : 'available';
     if (session && relayClosed && ['active', 'charging'].includes(session.status)) {
       const measurements = { voltage, simulatedVoltage, current, powerW, energyKwh, elapsedSec };
       tx.update(sessionRef, { ...measurements, updatedAt: now,
@@ -130,7 +131,7 @@ async function startSession(chargerId, token, uid, requestId) {
       stationId: data.stationId, chargerId, userId: card.user_id, rfidUid: uid,
       ...(requestId ? { requestId } : {}), status: 'active', pricePerKwh: price, paymentMode, ...(billingScale !== 1 ? { billingScale } : {}), authorizedAt: now, updatedAt: now,
     });
-    tx.update(ref, { activeSessionId: session.id, status: 'charging', updatedAt: now });
+    tx.update(ref, { activeSessionId: session.id, status: 'reserved', updatedAt: now });
     return { sessionId: session.id, allowed: true, pricePerKwh: price };
   });
 }
@@ -259,6 +260,34 @@ async function requestStop(sessionId, userId, overloadTest = false) {
   });
 }
 
+async function cancelUnstartedSession(sessionId, adminId) {
+  const ref = sessions().doc(sessionId);
+  return db.runTransaction(async tx => {
+    const session = (await tx.get(ref)).data();
+    if (!session) fail(404, 'Không tìm thấy phiên sạc.');
+    if (session.reason === 'unstarted_cancelled') return { sessionId };
+    const chargerRef = chargers().doc(session.chargerId);
+    const charger = (await tx.get(chargerRef)).data();
+    const lockRef = locks().doc(session.userId);
+    const lock = (await tx.get(lockRef)).data();
+    const authorizedAt = Date.parse(timestamp(session.authorizedAt));
+    const lastSeen = Date.parse(timestamp(charger?.lastSeenAt));
+    const now = Date.now();
+    if (session.status !== 'active' || session.startedAt || session.endedAt || session.energyKwh > 0 || session.elapsedSec > 0 ||
+        !session.stopRequestedAt || !Number.isFinite(authorizedAt) || now - authorizedAt < 60_000 ||
+        !charger?.deviceManaged || charger.monitoringOnly || charger.activeSessionId !== sessionId ||
+        charger.relayClosed !== false || !Number.isFinite(lastSeen) || lastSeen < authorizedAt + 60_000 ||
+        deviceState(charger, now).offline || charger.status === 'faulted') {
+      fail(409, 'Chỉ có thể hủy phiên chờ đã gửi lệnh dừng, chưa ghi nhận sạc và trụ còn online, relay ngắt sau ít nhất 60 giây.');
+    }
+    const endedAt = new Date(now);
+    tx.update(ref, { status: 'interrupted', reason: 'unstarted_cancelled', endedAt, updatedAt: endedAt, cancelledBy: adminId });
+    tx.update(chargerRef, { activeSessionId: null, status: charger.maintenance ? 'maintenance' : 'available', updatedAt: endedAt });
+    if (lock?.sessionId === sessionId) tx.delete(lockRef);
+    return { sessionId };
+  });
+}
+
 async function reportIdleFault(chargerId, token, eventId, reading) {
   return db.runTransaction(async tx => {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
@@ -276,4 +305,4 @@ async function reportIdleFault(chargerId, token, eventId, reading) {
   });
 }
 
-module.exports = { checkStart, deviceReceipt, heartbeat, startSession, stopSession, requestStop, reportIdleFault, faultReasons };
+module.exports = { checkStart, deviceReceipt, heartbeat, startSession, stopSession, requestStop, cancelUnstartedSession, reportIdleFault, faultReasons };

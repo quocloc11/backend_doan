@@ -13,7 +13,7 @@ const { getAllStationsAdmin, createStation, updateStation, deleteStation } = req
 router.use(verifyAdmin); // Chặn toàn bộ nếu không phải admin
 
 const { voidReceivable } = require('../services/sessionInvoices');
-const { requestStop } = require('../services/deviceSessions');
+const { requestStop, cancelUnstartedSession } = require('../services/deviceSessions');
 const timestamp = require('../models/timestamp');
 
 router.get('/alerts', async (req, res) => {
@@ -66,6 +66,11 @@ router.patch('/chargers/:id/maintenance', async (req, res) => {
 router.post('/sessions/:id/remote-stop', async (req, res) => {
   if (!validId(req.params.id)) return res.sendStatus(400);
   res.status(202).json({ success: true, data: await requestStop(req.params.id, req.user.userId) });
+});
+
+router.post('/sessions/:id/cancel-unstarted', async (req, res) => {
+  if (!validId(req.params.id) || req.body?.confirmed !== true) return res.sendStatus(400);
+  res.json({ success: true, data: await cancelUnstartedSession(req.params.id, req.user.userId) });
 });
 
 router.post('/sessions/:id/overload-test', async (req, res) => {

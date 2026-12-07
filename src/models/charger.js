@@ -5,6 +5,7 @@ const CHARGERS_COLLECTION = 'Chargers';
 const CHARGER_STATUSES = Object.freeze([
   'available',
   'charging',
+  'reserved',
   'maintenance',
   'offline',
   'faulted',
@@ -35,7 +36,8 @@ async function listChargers(db, { stationId, status }) {
       code: charger.code,
       updatedAt: timestamp(charger.updatedAt),
       status: state.offline ? 'offline' : charger.maintenance ? 'maintenance'
-        : CHARGER_STATUSES.includes(charger.status) ? charger.status : 'unknown',
+        : charger.status === 'charging' && charger.activeSessionId && state.relayClosed === false ? 'reserved'
+          : CHARGER_STATUSES.includes(charger.status) ? charger.status : 'unknown',
       ...(charger.monitoringOnly === true ? { monitoringOnly: true } : {}),
       ...(charger.deviceManaged || state.lastSeenAt ? { ...state, deviceManaged: charger.deviceManaged === true, maintenance: charger.maintenance === true } : {}),
     };

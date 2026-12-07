@@ -396,3 +396,32 @@ test('ESP32 simulated voltage is exposed separately from physical measurements',
   await heartbeat('first', secret, { relayClosed: false, voltage: 0.8 });
   assert.equal(deviceState(documents.Chargers.first).simulatedVoltage, undefined);
 });
+
+test('a pending reservation stays out of charging and can be cancelled after a fresh open-relay report', async () => {
+  const { cancelUnstartedSession } = require('../src/services/deviceSessions');
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  assert.equal(documents.Chargers.first.status, 'reserved');
+  await heartbeat('first', secret, { relayClosed: false });
+  assert.equal(documents.Chargers.first.status, 'reserved');
+  await requestStop(sessionId, 'admin');
+  await assert.rejects(cancelUnstartedSession(sessionId, 'admin'), /60 giây/);
+  documents.ChargingSessions[sessionId].authorizedAt = new Date(Date.now() - 65_000);
+  await heartbeat('first', secret, { relayClosed: false });
+  await cancelUnstartedSession(sessionId, 'admin');
+  assert.equal(documents.Chargers.first.status, 'available');
+  assert.equal(documents.ChargingSessions[sessionId].reason, 'unstarted_cancelled');
+  assert.equal(documents.ChargingUserLocks.user, undefined);
+  assert.equal(documents.Transactions, undefined);
+  assert.ok((await startSession('first', secret, 'CARD01')).allowed);
+});
+
+test('a session that actually started cannot be cancelled as a reservation', async () => {
+  const { cancelUnstartedSession } = require('../src/services/deviceSessions');
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  documents.ChargingSessions[sessionId].authorizedAt = new Date(Date.now() - 65_000);
+  await heartbeat('first', secret, { relayClosed: true });
+  await requestStop(sessionId, 'admin');
+  await heartbeat('first', secret, { relayClosed: false });
+  await assert.rejects(cancelUnstartedSession(sessionId, 'admin'), /chưa ghi nhận sạc/);
+  assert.equal(documents.ChargingUserLocks.user.sessionId, sessionId);
+});
