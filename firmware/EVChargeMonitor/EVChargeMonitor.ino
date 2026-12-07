@@ -252,7 +252,9 @@ void drawChargingScreen() {
   tft.setTextColor(ILI9341_LIGHTGREY);
   tft.setTextSize(1);
   tft.setCursor(10, 224);
-  tft.print("Quet " + activeUser + ": TAT | Nut GPIO16: Test QUA TAI");
+  tft.print(ENABLE_BACKEND_SESSIONS
+    ? "Quet lai cung the RFID de dung sac"
+    : "Quet " + activeUser + ": TAT | Nut GPIO16: Test QUA TAI");
 }
 
 void updateChargingMetrics(float busV, float currentMa, float powerMw, unsigned long sec, bool isWarn) {
@@ -361,7 +363,9 @@ void drawReceiptScreen(const Receipt& receipt) {
     tft.setCursor(12, 136);
     tft.printf("Con: %lld d", (long long)receipt.dueVnd);
     tft.setCursor(12, 156);
-    tft.print("Quet QR bang app ngan hang");
+    if (isfinite(receipt.averagePowerW)) tft.printf("CS TB: %.3f W", receipt.averagePowerW);
+    tft.setCursor(12, 176);
+    tft.print("Quet VietQR de tra phi");
     const int scale = 150 / (receipt.qrSize + 8);
     const int side = (receipt.qrSize + 8) * scale;
     const int x = 166 + (150 - side) / 2;
@@ -394,9 +398,11 @@ void drawReceiptScreen(const Receipt& receipt) {
   else if (receipt.totalVnd == 0) tft.print("Khong phat sinh phi");
   else if (strcmp(receipt.paymentStatus, "paid") == 0) tft.print("DA THANH TOAN");
   else tft.print("Kiem tra trong App");
+  tft.setTextSize(1);
+  tft.setCursor(12, 184);
+  if (isfinite(receipt.averagePowerW)) tft.printf("Cong suat TB: %.3f W", receipt.averagePowerW);
   if (receipt.dueVnd > 0) {
-    tft.setTextSize(1);
-    tft.setCursor(12, 190);
+    tft.setCursor(12, 198);
     tft.print("Mo App > Hoa don phien sac de thanh toan");
     if (receipt.paymentCode[0]) {
       tft.setCursor(12, 211);

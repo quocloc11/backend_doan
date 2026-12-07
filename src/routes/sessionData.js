@@ -15,6 +15,7 @@ function sessionView(doc) {
     id: doc.id, stationId, chargerId, status, startedAt: timestamp(startedAt),
     ...(data.authorizedAt ? { source: 'device', reason: data.reason ?? null,
       energyKwh: data.energyKwh ?? null, elapsedSec: data.elapsedSec ?? null,
+      voltage: data.voltage ?? null, current: data.current ?? null,
       powerW: data.powerW ?? null, pricePerKwh: data.pricePerKwh ?? null,
       cost: data.cost ?? null, chargedAmount: data.chargedAmount ?? null,
       amountDue: data.amountDue ?? null, paymentStatus: data.paymentStatus ?? null, payment: paymentView(data), receipt: sessionReceipt(doc.id, data),

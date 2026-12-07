@@ -19,6 +19,7 @@ struct Receipt {
   int64_t totalVnd, collectedVnd, dueVnd;
   unsigned long elapsedSec;
   float energyKwh;
+  float averagePowerW;
   uint8_t qrSize;
   uint8_t qrBits[MAX_DEVICE_QR_BYTES];
   bool valid;
@@ -58,6 +59,7 @@ inline Receipt parseReceipt(const JsonDocument& response, const char* sessionId)
   result.dueVnd = data["dueVnd"] | int64_t(0);
   result.elapsedSec = data["elapsedSec"] | 0UL;
   result.energyKwh = data["energyKwh"] | 0.0f;
+  result.averagePowerW = data["averagePowerW"] | NAN;
   strlcpy(result.paymentStatus, data["paymentStatus"] | "", sizeof(result.paymentStatus));
   strlcpy(result.paymentCode, data["paymentCode"] | "", sizeof(result.paymentCode));
   JsonVariantConst qr = response["data"]["payment"]["qr"];

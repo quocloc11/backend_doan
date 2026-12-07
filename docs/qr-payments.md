@@ -4,7 +4,7 @@ Backend chốt tiền từ số kWh do thiết bị báo khi đã xác nhận re
 
 ## Cấu hình
 
-1. Cập nhật backend và App lên nhánh `feat/charger-qr-and-cloud-wallet` và chạy `npm.cmd ci` trong backend. Build lại bản web chung nếu đang dùng App trên web.
+1. Cập nhật backend và App lên nhánh `feat/live-charge-checkout` và chạy `npm.cmd ci` trong backend. Build lại bản web chung nếu đang dùng App trên web.
 2. Trong `.env` của backend, đặt `EV_QR_BANK` là BIN NAPAS sáu chữ số của ngân hàng nhận (ví dụ MB là `970422`), `EV_QR_ACCOUNT` là số tài khoản nhận và `EV_QR_WEBHOOK_TOKEN` là bí mật ngẫu nhiên ít nhất 32 ký tự. Nếu cần tạo token, chạy `node.exe -p "require('node:crypto').randomBytes(32).toString('hex')"` và lưu kết quả ở backend và hệ thống chuyển tiếp callback. Khởi động lại backend sau khi đổi `.env`.
 3. Đặt `EV_SESSION_PAYMENT_MODE=qr` để thu qua QR khi kết thúc phiên. Chế độ này không yêu cầu nạp số dư trước, nhưng vẫn yêu cầu thẻ RFID hợp lệ và tài khoản không có phiên chưa thanh toán.
 4. Đặt `EV_WALLET_TOPUP_ENABLED=true` để bật form VietQR nạp ví trên Cloud Firestore khi callback nạp ví đã được cấu hình. Nạp ví trên Cloud dùng chuyển khoản vào tài khoản nhận đã cấu hình.
@@ -23,5 +23,7 @@ Hệ thống chuyển tiếp cần gửi đúng số tiền VND nguyên và dùn
 
 ## Kiểm tra
 
-- Quẹt thẻ hợp lệ để bắt đầu, mở App → chi tiết trạm → phiên tương ứng, sau đó quẹt lại cùng thẻ để dừng theo luồng thiết bị. Sau khi backend chốt một phiên có phí, so sánh thời gian, số kWh, số tiền và nội dung QR trên App và TFT.
+- Đăng nhập App bằng tài khoản đã liên kết RFID và mở chi tiết trạm. Quẹt thẻ hợp lệ tại trụ v2 để bắt đầu. Khi tìm thấy phiên của tài khoản đang đăng nhập, App mở màn hình phiên để hiển thị điện áp, dòng điện, công suất, điện năng và phí tạm tính. Phần cứng hiện dùng INA219, chưa có dữ liệu mức pin từ xe hoặc BMS.
+- Giữ màn hình phiên mở và quẹt lại cùng thẻ để dừng. Backend chốt phiên sau khi relay ngắt. App tự chuyển sang hóa đơn và TFT hiển thị hóa đơn. So sánh thời gian, kWh, công suất trung bình, tổng tiền và nội dung VietQR. Tải mô hình có thể tiêu thụ quá ít để phát sinh phí nguyên VNĐ, trường hợp đó hiển thị hóa đơn 0 đồng.
+- VietQR dùng tài khoản ngân hàng nhận. Muốn cung cấp lựa chọn MoMo riêng, cần tích hợp tài khoản merchant và callback của MoMo.
 - Trong App → Ví, tạo yêu cầu từ 10.000 VNĐ. Kiểm tra QR, số tiền và nội dung chuyển khoản. Với dữ liệu thử, kiểm tra callback hợp lệ cộng số dư một lần và thử lại cùng callback để đối chiếu.

@@ -153,7 +153,11 @@ test('direct QR closes the measured session without wallet debit until the autho
     const { paymentView, confirmInvoice } = require('../src/services/sessionInvoices');
     const id = (await startSession('first', secret, 'CARD01', 'request-test-01')).sessionId;
     assert.equal((await startSession('first', secret, 'CARD01', 'request-test-01')).sessionId, id);
-    await heartbeat('first', secret, { relayClosed: true, powerW: 50, energyKwh: 0.2, elapsedSec: 20 });
+    await heartbeat('first', secret, { relayClosed: true, voltage: 10, current: 5, powerW: 50, energyKwh: 0.2, elapsedSec: 20 });
+    const { sessionView } = require('../src/routes/sessionData');
+    const live = sessionView(snapshot(id, documents.ChargingSessions[id]));
+    assert.equal(live.voltage, 10);
+    assert.equal(live.current, 5);
     assert.equal(documents.ChargingSessions[id].powerW, 50);
     const { deviceReceipt } = require('../src/services/deviceSessions');
     const stop = { relayClosed: false, energyKwh: 0.5, elapsedSec: 90, reason: 'user_stop' };
@@ -161,6 +165,7 @@ test('direct QR closes the measured session without wallet debit until the autho
     assert.equal(closed.receipt.totalVnd, 2000);
     assert.equal(closed.receipt.elapsedSec, 90);
     assert.equal(closed.receipt.energyKwh, 0.5);
+    assert.equal(closed.receipt.averagePowerW, 20000);
     assert.equal(closed.receipt.collectedVnd, 0);
     assert.equal(closed.receipt.dueVnd, 2000);
     assert.ok(closed.payment.qr.size >= 21 && closed.payment.qr.size <= 57);
