@@ -354,7 +354,8 @@ void drawReceiptScreen(const Receipt& receipt) {
     tft.setCursor(12, 52);
     tft.printf("Thoi gian: %lu:%02lu", receipt.elapsedSec / 60, receipt.elapsedSec % 60);
     tft.setCursor(12, 72);
-    tft.printf("Dien: %.6f kWh", receipt.energyKwh);
+    if (receipt.energyKwh < 0.001f) tft.printf("Dien: %.3f mWh", receipt.energyKwh * 1000000.0f);
+    else tft.printf("Dien: %.6f kWh", receipt.energyKwh);
     tft.setCursor(12, 92);
     tft.printf("Tong: %lld d", (long long)receipt.totalVnd);
     tft.setCursor(12, 112);
@@ -387,7 +388,8 @@ void drawReceiptScreen(const Receipt& receipt) {
   tft.setCursor(12, 50);
   tft.printf("Thoi gian: %lu:%02lu", receipt.elapsedSec / 60, receipt.elapsedSec % 60);
   tft.setCursor(12, 77);
-  tft.printf("Dien: %.6f kWh", receipt.energyKwh);
+  if (receipt.energyKwh < 0.001f) tft.printf("Dien: %.3f mWh", receipt.energyKwh * 1000000.0f);
+  else tft.printf("Dien: %.6f kWh", receipt.energyKwh);
   tft.setCursor(12, 104);
   tft.printf("Tong phi: %lld d", (long long)receipt.totalVnd);
   tft.setCursor(12, 131);

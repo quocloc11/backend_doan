@@ -269,3 +269,16 @@ test('start diagnostics do not reserve a session and identify the next blocking 
   await assert.rejects(checkStart('first', 'UNKNOWN'), /Thẻ RFID/);
   await assert.rejects(startSession('first', secret, 'UNKNOWN'), /Thẻ RFID/);
 });
+
+test('a low-energy session preserves measured electricity when its VND cost rounds to zero', async () => {
+  documents.Stations.station.price_per_kwh = 40000;
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  const { receipt, payment } = await stopSession('first', secret, sessionId, {
+    relayClosed: false, energyKwh: 0.00000048, elapsedSec: 109, reason: 'user_stop',
+  });
+  assert.equal(receipt.energyKwh, 0.00000048);
+  assert.ok(Math.abs(receipt.energyChargeBeforeRoundingVnd - 0.0192) < 1e-9);
+  assert.equal(receipt.totalVnd, 0);
+  assert.equal(receipt.dueVnd, 0);
+  assert.equal(payment, null);
+});
