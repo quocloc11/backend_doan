@@ -12,9 +12,22 @@ const { getAllStationsAdmin, createStation, updateStation, deleteStation } = req
 
 router.use(verifyAdmin); // Chặn toàn bộ nếu không phải admin
 
-const { voidReceivable } = require('../services/sessionInvoices');
+const { voidReceivable, invoiceConfig } = require('../services/sessionInvoices');
 const { requestStop, cancelUnstartedSession } = require('../services/deviceSessions');
 const timestamp = require('../models/timestamp');
+
+const { topUpConfig } = require('../services/cloudTopups');
+
+router.get('/operating-settings', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, data: {
+    firestoreMode: process.env.FIRESTORE_EMULATOR_HOST ? 'emulator' : 'cloud',
+    paymentMode: process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet',
+    vietQrConfigured: Boolean(invoiceConfig()?.bin),
+    walletTopUpEnabled: process.env.FIRESTORE_MODE !== 'cloud' || Boolean(topUpConfig()),
+    scaledBillingStationId: process.env.EV_SCALED_BILLING_STATION_ID || null,
+  } });
+});
 
 router.get('/alerts', async (req, res) => {
   const { stationId } = req.query;
