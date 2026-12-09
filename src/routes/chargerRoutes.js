@@ -16,13 +16,8 @@ router.get('/chargers', async (req, res) => {
     return res.status(400).json({ success: false, message: 'Invalid charger status' });
   }
 
-  try {
-    const result = await listChargers(db, { stationId: stationId?.trim(), status });
-    return res.status(200).json({ success: true, ...result });
-  } catch (error) {
-    console.error('Failed to read chargers:', error);
-    return res.status(500).json({ success: false, message: 'Unable to read chargers' });
-  }
+  const result = await listChargers(db, { stationId: stationId?.trim(), status });
+  return res.status(200).json({ success: true, ...result });
 });
 
 module.exports = router;

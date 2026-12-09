@@ -23,6 +23,11 @@ router.get('/', async (req, res) => {
       cardId, isDefault: card.isDefault === true, vehicle_name: card.vehicle_name,
     });
   }
+  for (const doc of linkedCards.docs) {
+    const card = doc.data();
+    const uid = typeof card.rfid_uid === 'string' ? card.rfid_uid.toUpperCase() : '';
+    if (cards.has(uid)) cards.get(uid).locked = card.locked === true;
+  }
   res.json({ success: true, data: {
     id: req.user.userId, role: req.user.role, email, full_name, phone,
     wallet_balance: wallet_balance || 0,

@@ -32,6 +32,13 @@ app.use((error, req, res, next) => {
     return res.status(error.status).json({ success: false, message: error.type === 'entity.parse.failed' ? 'JSON không hợp lệ' : error.message });
   }
   const endpoint = req.route?.path || req.path;
+  if (error.code === 8) {
+    console.warn(`[${req.method} ${endpoint}] Firestore resource limit (RESOURCE_EXHAUSTED)`);
+    return res.set('Retry-After', '60').status(503).json({
+      success: false, code: 'FIRESTORE_RESOURCE_EXHAUSTED',
+      message: 'Firestore đã chạm giới hạn tài nguyên. Vui lòng thử lại sau.',
+    });
+  }
   if (error.code === 10) {
     console.warn(`[${req.method} ${endpoint}] Firestore transaction contention (ABORTED)`);
     return res.set('Retry-After', '1').status(503).json({

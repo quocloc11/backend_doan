@@ -11,6 +11,7 @@ const authController = {
         user
       });
     } catch (error) {
+      if (error.code === 8 || error.code === 10) throw error;
       res.status(400).json({
         success: false,
         message: error.message
@@ -32,6 +33,7 @@ const authController = {
         user: result.user
       });
     } catch (error) {
+      if (error.code === 8 || error.code === 10) throw error;
       res.status(401).json({
         success: false,
         message: error.message

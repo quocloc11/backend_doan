@@ -3,12 +3,8 @@ const { usesDeviceProtocol } = require('./rfidController');
 
 const chargingController = {
   getStations: async (req, res) => {
-    try {
-      const stations = await chargingService.getStations();
-      res.status(200).json({ success: true, data: stations });
-    } catch (error) {
-      res.status(500).json({ success: false, message: error.message });
-    }
+    const stations = await chargingService.getStations();
+    res.status(200).json({ success: true, data: stations });
   },
 
   stopAndPay: async (req, res) => {

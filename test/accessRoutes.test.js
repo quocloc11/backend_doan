@@ -42,6 +42,7 @@ const records = {
   },
 };
 const writes = [];
+let exhaustStations = false;
 
 function doc(id, data) {
   return { id, exists: Boolean(data), data: () => data };
@@ -66,7 +67,10 @@ function collection(name) {
     };
   }
   return {
-    get: async () => snapshot(documents),
+    get: async () => {
+      if (exhaustStations && name === 'Stations') throw Object.assign(new Error('Quota exceeded'), { code: 8 });
+      return snapshot(documents);
+    },
     where(key, operator, value) {
       assert.equal(operator, '==');
       return { get: async () => snapshot(documents.filter(item => item.data()[key] === value)) };
@@ -421,4 +425,20 @@ test('admin links an RFID UID by email and rejects existing UIDs', async () => {
   assert.equal(writes.at(-1).values.locked, false);
   records.Rfids.linked = writes.at(-1).values;
   assert.equal((await link('c39e0a38')).status, 409);
+});
+
+
+test('Firestore quota errors surface as retryable service outages on public and admin station routes', async () => {
+  const auth = token('admin');
+  exhaustStations = true;
+  try {
+    for (const path of ['/stations', '/admin/stations']) {
+      const response = await request(path, { auth });
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.get('retry-after'), '60');
+      assert.equal((await response.json()).code, 'FIRESTORE_RESOURCE_EXHAUSTED');
+    }
+  } finally {
+    exhaustStations = false;
+  }
 });
