@@ -35,7 +35,7 @@ function persistChargerHeartbeat(tx, ref, previous, next, now) {
   const fields = ['voltage', 'simulatedVoltage', 'current', 'temperature', 'powerW'];
   const sensorAvailabilityChanged = fields.some(field => Number.isFinite(previous[field]) !== Number.isFinite(next[field]));
   const lastSeen = Date.parse(timestamp(previous.lastSeenAt));
-  const idleAndStable = !previous.activeSessionId && next.relayClosed === false &&
+  const idleAndStable = next.relayClosed === false &&
     previous.relayClosed === false && previous.status === next.status && !sensorAvailabilityChanged;
   if (idleAndStable && Number.isFinite(lastSeen) && now.getTime() - lastSeen < IDLE_HEARTBEAT_WRITE_INTERVAL_MS) return;
 

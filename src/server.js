@@ -31,7 +31,14 @@ app.use((error, req, res, next) => {
   if ([400, 401, 403, 404, 409].includes(error.status)) {
     return res.status(error.status).json({ success: false, message: error.type === 'entity.parse.failed' ? 'JSON không hợp lệ' : error.message });
   }
-  console.error('API request failed:', error);
+  const endpoint = req.route?.path || req.path;
+  if (error.code === 10) {
+    console.warn(`[${req.method} ${endpoint}] Firestore transaction contention (ABORTED)`);
+    return res.set('Retry-After', '1').status(503).json({
+      success: false, message: 'Dữ liệu đang được cập nhật đồng thời. Vui lòng thử lại.',
+    });
+  }
+  console.error(`[${req.method} ${endpoint}] API request failed:`, error);
   res.status(500).json({ success: false, message: 'Không thể xử lý yêu cầu' });
 });
 

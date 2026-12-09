@@ -446,6 +446,13 @@ test('idle heartbeats coalesce writes without delaying relay transitions or stop
   assert.equal(documents.Chargers.first.relayClosed, true);
   await requestStop(sessionId, 'admin');
   assert.equal((await heartbeat('first', secret, { relayClosed: true })).stopRequested, true);
+  await heartbeat('first', secret, { relayClosed: false, voltage: 0.8 });
+  assert.equal(documents.Chargers.first.status, 'reserved');
+  const stopSeenAt = documents.Chargers.first.lastSeenAt;
+  const waiting = await heartbeat('first', secret, { relayClosed: false, voltage: 0.81 });
+  assert.equal(waiting.stopRequested, true);
+  assert.equal(documents.Chargers.first.lastSeenAt, stopSeenAt);
+  assert.equal(documents.Chargers.first.voltage, 0.8);
   await stopSession('first', secret, sessionId, { relayClosed: false, energyKwh: 0, reason: 'admin_remote' });
   assert.equal(documents.Chargers.first.relayClosed, false);
 });
