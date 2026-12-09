@@ -366,3 +366,59 @@ test('cloud mode blocks legacy device and wallet writes while keeping reads and 
     else process.env.FIRESTORE_MODE = previous;
   }
 });
+
+test('admin provisions and rotates device keys without listing secrets or replacing an active key', async () => {
+  const auth = token('admin');
+  const path = '/admin/stations/managed/chargers';
+  const body = { code: 'CAB-PROVISION', provision: true };
+  assert.equal((await request(path, { auth: token('u1'), method: 'POST', body })).status, 403);
+  const created = await request(path, { auth, method: 'POST', body });
+  assert.equal(created.status, 201);
+  assert.equal(created.headers.get('cache-control'), 'no-store');
+  const { data: { id, deviceKey } } = await created.json();
+  assert.match(deviceKey, /^[a-f0-9]{64}$/);
+  const charger = records.Chargers[id];
+  assert.equal(charger.deviceManaged, true);
+  assert.equal(charger.deviceKeyHash, createHash('sha256').update(deviceKey).digest('hex'));
+  assert.equal(charger.deviceKey, undefined);
+  const listing = await request('/chargers?stationId=managed').then(response => response.json());
+  const publicCharger = listing.data.find(item => item.id === id);
+  assert.equal(publicCharger.lastSeenAt, null);
+  assert.equal(publicCharger.deviceKey, undefined);
+  assert.equal(publicCharger.deviceKeyHash, undefined);
+
+  const rotate = () => request('/admin/chargers/' + id + '/device-key', { auth, method: 'POST', body: {} });
+  charger.activeSessionId = 'active';
+  assert.equal((await rotate()).status, 409);
+  delete charger.activeSessionId;
+  const rotated = await rotate();
+  assert.equal(rotated.status, 200);
+  const { data: { deviceKey: nextKey } } = await rotated.json();
+  assert.notEqual(nextKey, deviceKey);
+  assert.equal(writes.at(-1).values.deviceKeyHash, createHash('sha256').update(nextKey).digest('hex'));
+  assert.equal(writes.at(-1).values.lastSeenAt, null);
+});
+
+test('admin enables v2 at a legacy station only on explicit confirmation', async () => {
+  const auth = token('admin');
+  const body = { code: 'CAB-LEGACY-MIGRATION', provision: true };
+  const create = body => request('/admin/stations/ST1/chargers', { auth, method: 'POST', body });
+  assert.equal((await create(body)).status, 409);
+  assert.equal((await create({ ...body, enableStation: true })).status, 201);
+  assert.equal(writes.at(-1).values.deviceProtocol, 'v2');
+});
+
+test('admin links an RFID UID by email and rejects existing UIDs', async () => {
+  const auth = token('admin');
+  const link = (rfidUid, email = 'other@example.invalid', credentials = auth) =>
+    request('/admin/rfid', { auth: credentials, method: 'POST', body: { email, rfidUid } });
+  assert.equal((await link('c39e0a38', 'other@example.invalid', token('u1'))).status, 403);
+  assert.equal((await link('c39e0a38', 'missing@example.invalid')).status, 404);
+  const created = await link(' c39e0a38 ');
+  assert.equal(created.status, 200);
+  assert.equal(writes.at(-1).values.user_id, 'u2');
+  assert.equal(writes.at(-1).values.rfid_uid, 'C39E0A38');
+  assert.equal(writes.at(-1).values.locked, false);
+  records.Rfids.linked = writes.at(-1).values;
+  assert.equal((await link('c39e0a38')).status, 409);
+});

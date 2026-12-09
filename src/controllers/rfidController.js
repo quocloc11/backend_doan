@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto');
 const admin = require('firebase-admin');
 const { db } = require('../config/firebase');
 
@@ -146,39 +147,38 @@ exports.handleStationStop = async (req, res) => {
 };
 
 // API liên kết thẻ RFID vào tài khoản người dùng
-exports.bindRfidCard = (req, res) => {
+exports.bindRfidCard = async (req, res) => {
   const { userId, rfidUid } = req.body || {};
   return bindRfidForUser(res, { userId, rfidUid });
 };
 
-async function bindRfidForUser(res, { userId, rfidUid, vehicleName }) {
-  try {
-
-    if (!userId || !rfidUid) {
-      return res.status(400).json({ success: false, message: 'Thiếu thông tin UserId hoặc mã UID thẻ!' });
-    }
-
-    // Kiểm tra xem thẻ này đã bị ai khác liên kết chưa
-    const existingCard = await db.collection('Rfids').where('rfid_uid', '==', rfidUid).get();
-    if (!existingCard.empty) {
-      return res.status(400).json({ success: false, message: 'Thẻ RFID này đã được liên kết với tài khoản khác!' });
-    }
-
-    // Lưu thẻ mới vào collection 'Rfids' trên Firestore
-    await db.collection('Rfids').add({
-      user_id: userId,
-      rfid_uid: rfidUid.toUpperCase(),
-      ...(typeof vehicleName === 'string' && vehicleName ? { vehicle_name: vehicleName } : {}),
-      created_at: new Date()
-    });
-
-    console.log(`🔗 Đã liên kết thành công thẻ [${rfidUid}] cho User [${userId}]`);
-    return res.status(200).json({ success: true, message: 'Liên kết thẻ thành công!' });
-
-  } catch (error) {
-    console.error('Lỗi liên kết thẻ RFID:', error);
-    return res.status(500).json({ success: false, message: error.message });
+async function bindRfidForUser(res, { userId, rfidUid, vehicleName, ownerEmail }) {
+  const uid = typeof rfidUid === 'string' ? rfidUid.trim().toUpperCase() : '';
+  if (typeof userId !== 'string' || !userId.trim() || userId.includes('/') ||
+      ['.', '..'].includes(userId) || Buffer.byteLength(userId) > 1500 ||
+      !/^[A-Z0-9-]{4,64}$/.test(uid)) {
+    return res.status(400).json({ success: false, message: 'Thông tin tài khoản hoặc UID thẻ không hợp lệ.' });
   }
+
+  const cards = db.collection('Rfids');
+  const ref = cards.doc(createHash('sha256').update(uid).digest('hex'));
+  const status = await db.runTransaction(async tx => {
+    const user = (await tx.get(db.collection('Users').doc(userId))).data();
+    if (!user || (ownerEmail && user.email !== ownerEmail)) return 404;
+    const existing = await tx.get(cards.where('rfid_uid', '==', uid));
+    if (!existing.empty || (await tx.get(ref)).exists) return 409;
+    tx.set(ref, {
+      user_id: userId, rfid_uid: uid, locked: false, created_at: new Date(),
+      ...(vehicleName ? { vehicle_name: vehicleName } : {}),
+    });
+    return 200;
+  });
+  const messages = {
+    200: 'Liên kết thẻ thành công.',
+    404: 'Không tìm thấy tài khoản của thẻ.',
+    409: 'UID này đã được liên kết.',
+  };
+  return res.status(status).json({ success: status === 200, message: messages[status] });
 }
 
 exports.bindRfidForUser = bindRfidForUser;

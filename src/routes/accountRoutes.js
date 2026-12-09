@@ -32,7 +32,7 @@ router.get('/', async (req, res) => {
   } });
 });
 
-router.post('/rfid', (req, res) => {
+router.post('/rfid', async (req, res) => {
   const { rfidUid, vehicleName } = req.body || {};
   if (typeof rfidUid !== 'string' || !/^[A-Z0-9-]{4,64}$/i.test(rfidUid.trim()) ||
       (vehicleName !== undefined && (typeof vehicleName !== 'string' || vehicleName.length > 100))) {

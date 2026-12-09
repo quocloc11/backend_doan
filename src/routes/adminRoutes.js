@@ -1,4 +1,4 @@
-const { createHash } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { energyWindow, energyReport } = require('../models/energyReport');
 // src/routes/adminRoutes.js
 const express = require('express');
@@ -15,6 +15,8 @@ router.use(verifyAdmin); // Chặn toàn bộ nếu không phải admin
 const { voidReceivable, invoiceConfig } = require('../services/sessionInvoices');
 const { requestStop, cancelUnstartedSession } = require('../services/deviceSessions');
 const timestamp = require('../models/timestamp');
+
+const { bindRfidForUser } = require('../controllers/rfidController');
 
 const { topUpConfig } = require('../services/cloudTopups');
 
@@ -50,6 +52,20 @@ router.get('/rfid', async (req, res) => {
     const { rfid_uid, user_id, locked } = doc.data();
     return { id: doc.id, uid: rfid_uid, userId: user_id, locked: locked === true };
   }) });
+});
+
+router.post('/rfid', async (req, res) => {
+  const { email, rfidUid } = req.body || {};
+  if (typeof email !== 'string' || email.trim().length > 254 || !email.trim().includes('@') ||
+      typeof rfidUid !== 'string' || !/^(?:[0-9a-f]{2}){2,10}$/i.test(rfidUid.trim())) {
+    return res.status(400).json({ success: false, message: 'Nhập email tài khoản và UID RFID dạng hex từ Serial Monitor.' });
+  }
+  const accounts = await db.collection('Users').where('email', '==', email.trim()).get();
+  if (accounts.size !== 1) {
+    return res.status(accounts.empty ? 404 : 409).json({ success: false,
+      message: accounts.empty ? 'Không tìm thấy tài khoản có email này.' : 'Email trùng trên nhiều tài khoản.' });
+  }
+  return bindRfidForUser(res, { userId: accounts.docs[0].id, rfidUid, ownerEmail: email.trim() });
 });
 
 router.patch('/rfid/:id', async (req, res) => {
@@ -115,6 +131,41 @@ router.get('/energy-report', async (req, res) => {
   return res.json({ success: true, data: energyReport(snapshot.docs, window, stationId, chargerId) });
 });
 
+function newDeviceKey() {
+  const deviceKey = randomBytes(32).toString('hex');
+  return { deviceKey, deviceKeyHash: createHash('sha256').update(deviceKey).digest('hex') };
+}
+
+function enableDeviceProtocol(tx, ref, station, enabled) {
+  if (!station) throw Object.assign(new Error('Không tìm thấy trạm.'), { status: 404 });
+  if (station.deviceProtocol === 'v2') return;
+  if (enabled !== true) {
+    throw Object.assign(new Error('Cần xác nhận bật giao thức ESP32 v2 cho trạm.'), { status: 409 });
+  }
+  tx.update(ref, { deviceProtocol: 'v2', updatedAt: new Date() });
+}
+
+router.post('/chargers/:id/device-key', async (req, res) => {
+  if (!validId(req.params.id)) return res.sendStatus(400);
+  const ref = db.collection('Chargers').doc(req.params.id);
+  const { deviceKey, deviceKeyHash } = newDeviceKey();
+  const data = await db.runTransaction(async tx => {
+    const charger = (await tx.get(ref)).data();
+    if (!charger) throw Object.assign(new Error('Không tìm thấy trụ.'), { status: 404 });
+    if (charger.activeSessionId || charger.relayClosed === true || ['charging', 'reserved'].includes(charger.status)) {
+      throw Object.assign(new Error('Chỉ cấp hoặc đổi khóa khi trụ đã dừng và không còn phiên đang mở.'), { status: 409 });
+    }
+    if (!charger.monitoringOnly) {
+      const stationRef = db.collection('Stations').doc(charger.stationId);
+      const station = (await tx.get(stationRef)).data();
+      enableDeviceProtocol(tx, stationRef, station, req.body?.enableStation);
+    }
+    tx.update(ref, { deviceKeyHash, deviceManaged: true, lastSeenAt: null, updatedAt: new Date() });
+    return { id: ref.id, code: charger.code, deviceKey, monitoringOnly: charger.monitoringOnly === true };
+  });
+  res.set('Cache-Control', 'no-store').json({ success: true, data });
+});
+
 router.post('/stations/:id/chargers', async (req, res) => {
   const stationId = req.params.id;
   const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
@@ -124,16 +175,24 @@ router.post('/stations/:id/chargers', async (req, res) => {
   const id = createHash('sha256').update(JSON.stringify([stationId, code.toLowerCase()])).digest('hex').slice(0, 24);
   const chargers = db.collection('Chargers');
   const ref = chargers.doc(id);
+  const credentials = req.body?.provision === true ? newDeviceKey() : null;
   await db.runTransaction(async tx => {
-    const station = await tx.get(db.collection('Stations').doc(stationId));
+    const stationRef = db.collection('Stations').doc(stationId);
+    const station = await tx.get(stationRef);
     if (!station.exists) throw Object.assign(new Error('Không tìm thấy trạm.'), { status: 404 });
     const existing = await tx.get(chargers.where('stationId', '==', stationId));
     if (existing.docs.some(doc => String(doc.data().code || '').toLowerCase() === code.toLowerCase())) {
       throw Object.assign(new Error('Mã trụ đã có trong trạm này.'), { status: 409 });
     }
-    tx.create(ref, { stationId, code, status: 'unknown', updatedAt: new Date() });
+    if (credentials) enableDeviceProtocol(tx, stationRef, station.data(), req.body?.enableStation);
+    tx.create(ref, { stationId, code, status: 'unknown', updatedAt: new Date(),
+      ...(credentials ? { deviceManaged: true, monitoringOnly: false, deviceKeyHash: credentials.deviceKeyHash } : {}),
+    });
   });
-  return res.status(201).json({ success: true, data: { id, stationId, code } });
+  if (credentials) res.set('Cache-Control', 'no-store');
+  return res.status(201).json({ success: true, data: {
+    id, stationId, code, ...(credentials ? { deviceKey: credentials.deviceKey } : {}),
+  } });
 });
 
 router.get('/transaction-report', async (req, res) => {
