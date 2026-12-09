@@ -509,13 +509,20 @@ void setup() {
 
   drawStandbyScreen();
   startTelemetry();
-  if (ENABLE_BACKEND_SESSIONS && stopJobs) {
+  if (ENABLE_BACKEND_SESSIONS && stopJobs && recoveryQueries) {
     StopJob pending{};
     waitingSettlement = xQueuePeek(stopJobs, &pending, 0) == pdTRUE;
-    if (!waitingSettlement && sessionStore.getString("activeId", "").length()) {
+    const String unfinishedId = sessionStore.getString("activeId", "");
+    if (!waitingSettlement && unfinishedId.length()) {
       // Preserve the unfinished ID for inspection. Meter totals from an
       // interrupted boot cannot be reconstructed reliably.
       waitingSettlement = true;
+      StartReply recovery{};
+      if (unfinishedId.length() < sizeof(recovery.sessionId)) {
+        strlcpy(recovery.sessionId, unfinishedId.c_str(), sizeof(recovery.sessionId));
+        xQueueOverwrite(recoveryQueries, &recovery);
+      }
+      showNoticeBar("PHIEN CU CAN DOI SOAT", ILI9341_ORANGE);
       Serial.println("[session] Phien bi gian doan sau khi khoi dong; can doi soat.");
     }
   }
@@ -680,7 +687,9 @@ void loop() {
       showNoticeBar("KHOA BAO VE - KIEM TRA", ILI9341_RED);
     } else if (!ENABLE_BACKEND_SESSIONS) {
       beginLocalCharge(userId);
-    } else if (!waitingAuthorization && !waitingSettlement && inaOk && startJobs) {
+    } else if (waitingSettlement) {
+      showNoticeBar("DANG CHO DONG PHIEN CU", ILI9341_ORANGE);
+    } else if (!waitingAuthorization && startJobs) {
       StartJob job{};
       strlcpy(job.uid, userId.c_str(), sizeof(job.uid));
       snprintf(job.requestId, sizeof(job.requestId), "%08lX%08lX",

@@ -13,7 +13,7 @@ const { getAllStationsAdmin, createStation, updateStation, deleteStation } = req
 router.use(verifyAdmin); // Chặn toàn bộ nếu không phải admin
 
 const { voidReceivable, invoiceConfig } = require('../services/sessionInvoices');
-const { requestStop, cancelUnstartedSession } = require('../services/deviceSessions');
+const { requestStop, cancelUnstartedSession, closeInterruptedSession } = require('../services/deviceSessions');
 const timestamp = require('../models/timestamp');
 
 const { bindRfidForUser } = require('../controllers/rfidController');
@@ -100,6 +100,15 @@ router.post('/sessions/:id/remote-stop', async (req, res) => {
 router.post('/sessions/:id/cancel-unstarted', async (req, res) => {
   if (!validId(req.params.id) || req.body?.confirmed !== true) return res.sendStatus(400);
   res.json({ success: true, data: await cancelUnstartedSession(req.params.id, req.user.userId) });
+});
+
+router.post('/sessions/:id/close-interrupted', async (req, res) => {
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  if (!validId(req.params.id) || req.body?.confirmed !== true || !reason || reason.length > 250) {
+    return res.status(400).json({ success: false, message: 'Xác nhận đã kiểm tra relay và nhập lý do đóng phiên.' });
+  }
+  const data = await closeInterruptedSession(req.params.id, req.user.userId, reason);
+  return res.json({ success: true, data });
 });
 
 router.post('/sessions/:id/overload-test', async (req, res) => {

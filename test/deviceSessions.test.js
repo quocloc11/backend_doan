@@ -466,3 +466,33 @@ test('monitoring-only heartbeat throttles stable idle samples and records transi
   await heartbeat('first', secret, { relayClosed: false, voltage: 0.81 });
   assert.equal(documents.Chargers.first.status, 'available');
 });
+
+test('admin reconciles a pending stop only with fresh open relay and preserves recorded energy', async () => {
+  const { closeInterruptedSession, deviceReceipt } = require('../src/services/deviceSessions');
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  await heartbeat('first', secret, { relayClosed: true, energyKwh: 0.004, elapsedSec: 90 });
+  await requestStop(sessionId, 'admin');
+  const close = () => closeInterruptedSession(sessionId, 'admin', 'Thiết bị khởi động lại');
+  await assert.rejects(close(), { status: 409 });
+
+  const session = documents.ChargingSessions[sessionId];
+  session.stopRequestedAt = new Date(Date.now() - 65_000);
+  await assert.rejects(close(), { status: 409 });
+  await heartbeat('first', secret, { relayClosed: false });
+  documents.Chargers.first.lastSeenAt = new Date(Date.now() - 40_000);
+  await assert.rejects(close(), { status: 409 });
+  await heartbeat('first', secret, { relayClosed: false });
+
+  await close();
+  await close();
+  const result = documents.ChargingSessions[sessionId];
+  assert.equal(result.status, 'interrupted');
+  assert.equal(result.closedBy, 'admin');
+  assert.equal(result.energyKwh, 0.004);
+  assert.equal(result.elapsedSec, 90);
+  assert.equal(result.cost, 0);
+  assert.equal(documents.Chargers.first.activeSessionId, null);
+  assert.equal(documents.ChargingUserLocks.user, undefined);
+  assert.equal(documents.Transactions?.['device-' + sessionId], undefined);
+  assert.equal((await deviceReceipt('first', secret, sessionId)).status, 'interrupted');
+});

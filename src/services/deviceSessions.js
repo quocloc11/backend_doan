@@ -300,6 +300,40 @@ async function cancelUnstartedSession(sessionId, adminId) {
   });
 }
 
+async function closeInterruptedSession(sessionId, adminId, reason) {
+  const ref = sessions().doc(sessionId);
+  return db.runTransaction(async tx => {
+    const session = (await tx.get(ref)).data();
+    if (!session) fail(404, 'Không tìm thấy phiên sạc.');
+    if (session.reason === 'admin_interrupted_close') return { sessionId };
+    const chargerRef = chargers().doc(session.chargerId);
+    const charger = (await tx.get(chargerRef)).data();
+    const requestedAt = Date.parse(timestamp(session.stopRequestedAt));
+    const seenAt = Date.parse(timestamp(charger?.lastSeenAt));
+    const now = new Date();
+    if (session.status !== 'charging' || session.endedAt || !Number.isFinite(requestedAt) ||
+        now.getTime() - requestedAt < 60_000 || !(seenAt >= requestedAt) ||
+        !charger?.deviceManaged || charger.monitoringOnly || charger.activeSessionId !== sessionId ||
+        charger.relayClosed !== false || deviceState(charger, now.getTime()).offline) {
+      fail(409, 'Cần phiên đã sạc, lệnh dừng đã gửi ít nhất 60 giây và telemetry mới xác nhận relay đã ngắt.');
+    }
+    const lockRef = locks().doc(session.userId);
+    const lock = (await tx.get(lockRef)).data();
+    tx.update(ref, {
+      status: 'interrupted', reason: 'admin_interrupted_close', closedBy: adminId, closeReason: reason,
+      endedAt: now, updatedAt: now, cost: 0, amountDue: 0, chargedAmount: 0, paymentStatus: 'paid',
+    });
+    tx.update(chargerRef, { activeSessionId: null, updatedAt: now,
+      status: charger.status === 'faulted' ? 'faulted' : charger.maintenance ? 'maintenance' : 'available' });
+    if (lock?.sessionId === sessionId) tx.delete(lockRef);
+    if (session.overloadTestRequested === true) {
+      tx.set(db.collection('DeviceAlerts').doc('overload-test-' + sessionId),
+        { testStatus: 'ended_other', resolvedAt: now, endReason: 'admin_interrupted_close' }, { merge: true });
+    }
+    return { sessionId };
+  });
+}
+
 async function reportIdleFault(chargerId, token, eventId, reading) {
   return db.runTransaction(async tx => {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
@@ -317,4 +351,4 @@ async function reportIdleFault(chargerId, token, eventId, reading) {
   });
 }
 
-module.exports = { checkStart, deviceReceipt, heartbeat, startSession, stopSession, requestStop, cancelUnstartedSession, reportIdleFault, faultReasons };
+module.exports = { checkStart, deviceReceipt, heartbeat, startSession, stopSession, requestStop, cancelUnstartedSession, closeInterruptedSession, reportIdleFault, faultReasons };

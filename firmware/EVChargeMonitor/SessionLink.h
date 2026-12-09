@@ -24,7 +24,7 @@ struct Receipt {
   uint8_t qrBits[MAX_DEVICE_QR_BYTES];
   bool valid;
 };
-static QueueHandle_t startJobs, startReplies, stopJobs, stopReplies, remoteStops, receiptQueries, receiptUpdates;
+static QueueHandle_t startJobs, startReplies, stopJobs, stopReplies, remoteStops, receiptQueries, receiptUpdates, recoveryQueries;
 static Preferences sessionStore;
 
 inline int sendDeviceRequest(const String& url, const String& authorization,
@@ -124,6 +124,18 @@ inline void processSessionRequests(const String& base, const String& auth) {
     return;
   }
 
+  StartReply recovery{};
+  if (xQueuePeek(recoveryQueries, &recovery, 0) == pdTRUE) {
+    JsonDocument reply;
+    const int status = sendDeviceRequest(base + "/sessions/" + recovery.sessionId + "/receipt", auth, "", reply);
+    if (status == 200) {
+      xQueueReceive(recoveryQueries, &recovery, 0);
+      const Receipt receipt = parseReceipt(reply, recovery.sessionId);
+      xQueueOverwrite(stopReplies, &receipt);
+    }
+    return;
+  }
+
   StartJob start;
   if (xQueueReceive(startJobs, &start, 0) != pdTRUE) {
     pollReceipt(base, auth);
@@ -159,8 +171,9 @@ inline bool initSessionLink() {
   stopReplies = xQueueCreate(1, sizeof(Receipt));
   receiptQueries = xQueueCreate(1, sizeof(Receipt));
   receiptUpdates = xQueueCreate(1, sizeof(Receipt));
+  recoveryQueries = xQueueCreate(1, sizeof(StartReply));
   remoteStops = xQueueCreate(1, sizeof(StartReply));
-  if (!startJobs || !startReplies || !stopJobs || !stopReplies || !remoteStops || !receiptQueries || !receiptUpdates) return false;
+  if (!startJobs || !startReplies || !stopJobs || !stopReplies || !remoteStops || !receiptQueries || !receiptUpdates || !recoveryQueries) return false;
   StopJob pending{};
   if (sessionStore.getBytesLength("pendingStop") == sizeof(pending) &&
       sessionStore.getBytes("pendingStop", &pending, sizeof(pending)) == sizeof(pending)) {
