@@ -8,6 +8,7 @@
 #include <math.h>
 #include "TelemetryConfig.h"
 #include "SessionLink.h"
+#include "WifiSetup.h"
 
 struct TelemetrySample {
   bool relayClosed;
@@ -19,6 +20,8 @@ struct TelemetrySample {
 };
 
 static QueueHandle_t telemetryQueue = nullptr;
+static QueueHandle_t wifiSetupDisplay = nullptr;
+static bool forceWifiSetup = false;
 
 inline void queueTelemetry(bool relayClosed, float voltage = NAN, float current = NAN,
     float powerW = NAN, float energyKwh = NAN, unsigned long elapsedSec = 0) {
@@ -28,14 +31,22 @@ inline void queueTelemetry(bool relayClosed, float voltage = NAN, float current 
 }
 
 inline void telemetryWorker(void *) {
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(TELEMETRY_WIFI_SSID, TELEMETRY_WIFI_PASSWORD);
-  const String url = String(TELEMETRY_API_BASE) + "/device/chargers/" +
-    TELEMETRY_CHARGER_ID;
+  WifiSetup wifi(wifiSetupDisplay);
+  wifi.begin(forceWifiSetup);
   const String authorization = String("Bearer ") + TELEMETRY_DEVICE_KEY;
+  unsigned long lastSend = millis() - 5000;
   for (;;) {
+    wifi.tick();
+    const unsigned long now = millis();
+    if (now - lastSend < 5000) {
+      vTaskDelay(pdMS_TO_TICKS(20));
+      continue;
+    }
+    lastSend = now;
+    const bool connected = wifi.ready();
+    const String url = String(wifi.apiBase()) + "/device/chargers/" + TELEMETRY_CHARGER_ID;
     TelemetrySample sample;
-    if (WiFi.status() == WL_CONNECTED && xQueueReceive(telemetryQueue, &sample, 0) == pdTRUE) {
+    if (connected && xQueueReceive(telemetryQueue, &sample, 0) == pdTRUE) {
       JsonDocument payload, response;
       payload["relayClosed"] = sample.relayClosed;
       if (isfinite(sample.voltage)) {
@@ -58,20 +69,24 @@ inline void telemetryWorker(void *) {
           xQueueOverwrite(remoteStops, &command);
         }
       }
-    } else if (WiFi.status() != WL_CONNECTED) {
+    } else if (!connected) {
       Serial.println("[telemetry] Dang cho Wi-Fi");
     }
-    if (ENABLE_BACKEND_SESSIONS && WiFi.status() == WL_CONNECTED) processSessionRequests(url, authorization);
-    vTaskDelay(pdMS_TO_TICKS(5000));
+    if (ENABLE_BACKEND_SESSIONS && connected) processSessionRequests(url, authorization);
+    vTaskDelay(pdMS_TO_TICKS(20));
   }
 }
 
-inline void startTelemetry() {
+inline void startTelemetry(bool setupRequested) {
+  forceWifiSetup = setupRequested;
   if (!initSessionLink()) return;
   telemetryQueue = xQueueCreate(1, sizeof(TelemetrySample));
-  if (telemetryQueue == nullptr) return;
-  if (xTaskCreate(telemetryWorker, "telemetry", 6144, nullptr, 1, nullptr) != pdPASS) {
-    vQueueDelete(telemetryQueue);
+  wifiSetupDisplay = xQueueCreate(1, sizeof(WifiSetupDisplay));
+  if (!telemetryQueue || !wifiSetupDisplay ||
+      xTaskCreate(telemetryWorker, "telemetry", 10240, nullptr, 1, nullptr) != pdPASS) {
+    if (wifiSetupDisplay) vQueueDelete(wifiSetupDisplay);
+    wifiSetupDisplay = nullptr;
+    if (telemetryQueue) vQueueDelete(telemetryQueue);
     telemetryQueue = nullptr;
   }
 }

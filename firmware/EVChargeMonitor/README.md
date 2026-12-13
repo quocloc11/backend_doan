@@ -10,6 +10,17 @@ Sketch này dựa trên bản Arduino của trụ đồ án. Tác vụ Wi-Fi/HTT
 
 Các giá trị có thể hiển thị 0 hoặc gần 0 khi không có nguồn đo tại INA219 hoặc không có tải. Không dùng số đo để kết luận tiếp điểm relay đã ngắt cơ học. Phần này chưa nối ví, doanh thu hay phiên v2.
 
+## Đổi Wi-Fi bằng điện thoại
+
+Sau khi nạp firmware có tính năng cấu hình Wi-Fi, trụ ưu tiên dùng mạng và API đã lưu trong bộ nhớ ESP32. Nếu chưa có cấu hình đã lưu, trụ dùng giá trị trong `TelemetryConfig.h` làm mặc định. Có thể để hai giá trị Wi-Fi mặc định là `CHANGE_ME` khi nạp thiết bị mới. ID và khóa thiết bị vẫn lấy từ file cấu hình riêng của trụ.
+
+1. Khi trụ chưa có Wi-Fi hoặc không kết nối được khoảng 25 giây, TFT sẽ hiện **CAU HINH WI-FI**. Để mở thủ công khi đổi địa chỉ backend hoặc muốn thay mạng đang hoạt động, ngắt tải, giữ nút test trên **GPIO16**, nhấn và thả **EN/RESET** rồi thả nút GPIO16 khi TFT hiện màn hình cấu hình.
+2. Trên điện thoại, vào cài đặt Wi-Fi và kết nối mạng **EV-Setup-…** với mật khẩu đang hiện trên TFT. Nếu điện thoại báo mạng không có Internet, chọn giữ kết nối với mạng đó.
+3. Mở trình duyệt tại **http://192.168.4.1**. Nhập tên và mật khẩu mạng Wi-Fi **2.4 GHz**. Nếu máy chạy backend đổi IP, điền địa chỉ mới ở dạng `http://<IP LAN của máy>:5000/api`. Nếu IP API vẫn như cũ, có thể để trống ô backend.
+4. Bấm **Lưu và kết nối**. ESP32 chỉ lưu cấu hình mới khi vào được mạng. Nếu sai mật khẩu, trang báo lỗi và cho phép thử lại. Sau khi lưu, mạng cài đặt tự tắt. Điện thoại có thể quay lại mạng thường, rồi kiểm tra trụ trên Admin hoặc đối chiếu `HTTP 200` trên Serial.
+
+Khi backend chạy trên laptop, laptop và trụ cần ở mạng mà ESP32 truy cập được cổng 5000. Vào được Wi-Fi chỉ xác nhận kết nối mạng, nên vẫn cần kiểm tra trụ đã gửi dữ liệu lên Admin. Dùng địa chỉ HTTP của mạng thử nghiệm tin cậy.
+
 ## Phiên RFID có đo đếm và thanh toán QR
 
 Mặc định ESP32 vẫn chạy giám sát theo các bước trên. Để thử phiên thật, chỉ thử từng trụ với tải DC mô hình, sau khi đã kiểm tra biến thể firmware bằng Arduino IDE. Cài thêm thư viện **ArduinoJson 7**. Chế độ phiên dùng UID vật lý, bỏ danh sách người dùng cứng và không chạy nút mô phỏng quá tải. Số đo và cơ chế ngắt tại chỗ vẫn chạy trong vòng lặp chính. HTTP chạy riêng.

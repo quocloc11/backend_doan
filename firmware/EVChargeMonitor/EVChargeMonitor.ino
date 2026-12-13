@@ -239,6 +239,24 @@ void drawStandbyScreen() {
   tft.print("MAC: " + deviceMac);
 }
 
+void drawWifiSetupScreen(const WifiSetupDisplay& page) {
+  tft.fillScreen(ILI9341_BLACK);
+  tft.setTextSize(2);
+  tft.setTextColor(ILI9341_CYAN);
+  tft.setCursor(12, 20);
+  tft.print("CAU HINH WI-FI");
+  tft.setTextColor(ILI9341_WHITE);
+  tft.setCursor(12, 62);
+  tft.print("Ket noi Wi-Fi:");
+  tft.setCursor(12, 90);
+  tft.print(page.ssid);
+  tft.setCursor(12, 128);
+  tft.print("Mat khau: ");
+  tft.print(page.password);
+  tft.setCursor(12, 166);
+  tft.print("Mo 192.168.4.1");
+}
+
 void drawChargingScreen() {
   tft.fillScreen(ILI9341_BLACK);
   tft.fillRect(0, 0, 320, 36, ILI9341_DARKGREEN);
@@ -490,6 +508,7 @@ void setup() {
   analogWrite(LOAD_PWM_PIN, 0);
 
   pinMode(BTN_OVERLOAD_PIN, INPUT_PULLUP);
+  const bool setupRequested = digitalRead(BTN_OVERLOAD_PIN) == LOW;
 
   // 3. Khởi tạo TFT (HSPI)
   hspi.begin(TFT_SCK, -1, TFT_MOSI, TFT_CS);
@@ -508,7 +527,7 @@ void setup() {
   Serial.printf("[%s] INA219 (0x40): %s\n", stationId.c_str(), inaOk ? "OK" : "KHONG TIM THAY!");
 
   drawStandbyScreen();
-  startTelemetry();
+  startTelemetry(setupRequested);
   if (ENABLE_BACKEND_SESSIONS && stopJobs && recoveryQueries) {
     StopJob pending{};
     waitingSettlement = xQueuePeek(stopJobs, &pending, 0) == pdTRUE;
@@ -660,6 +679,20 @@ void loop() {
     }
   }
 
+  if (!isCharging && !waitingAuthorization) {
+    NetworkUse expected = NetworkUse::Charging;
+    networkUse.compare_exchange_strong(expected, NetworkUse::Idle);
+  }
+  WifiSetupDisplay setupPage{};
+  if (wifiSetupDisplay && xQueueReceive(wifiSetupDisplay, &setupPage, 0) == pdTRUE) {
+    if (setupPage.active) drawWifiSetupScreen(setupPage);
+    else if (!isCharging) {
+      drawStandbyScreen();
+      if (waitingSettlement) showNoticeBar("DANG CHO DONG PHIEN CU", ILI9341_ORANGE);
+    }
+  }
+  if (networkUse.load() == NetworkUse::Setup) return;
+
   // 4. ĐỌC THẺ RFID (CHỐNG ĐỌC LẶP 1.5 GIÂY)
   if (now - lastScanMs < 1500) return;
   if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) return;
@@ -686,7 +719,8 @@ void loop() {
     if (localProtectionLatched || !inaOk) {
       showNoticeBar("KHOA BAO VE - KIEM TRA", ILI9341_RED);
     } else if (!ENABLE_BACKEND_SESSIONS) {
-      beginLocalCharge(userId);
+      NetworkUse expected = NetworkUse::Idle;
+      if (networkUse.compare_exchange_strong(expected, NetworkUse::Charging)) beginLocalCharge(userId);
     } else if (waitingSettlement) {
       showNoticeBar("DANG CHO DONG PHIEN CU", ILI9341_ORANGE);
     } else if (!waitingAuthorization && startJobs) {
@@ -696,7 +730,10 @@ void loop() {
         (unsigned long)esp_random(), (unsigned long)esp_random());
       requestedUser = userId;
       requestStartedMs = millis();
-      waitingAuthorization = xQueueSend(startJobs, &job, 0) == pdTRUE;
+      NetworkUse expected = NetworkUse::Idle;
+      if (networkUse.compare_exchange_strong(expected, NetworkUse::Charging)) {
+        waitingAuthorization = xQueueSend(startJobs, &job, 0) == pdTRUE;
+      }
       if (waitingAuthorization) showNoticeBar("DANG XAC THUC...", ILI9341_CYAN);
     }
 
