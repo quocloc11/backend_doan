@@ -38,6 +38,7 @@ async function listChargers(db, { stationId, status }) {
       status: state.offline ? 'offline' : charger.maintenance ? 'maintenance'
         : charger.status === 'charging' && charger.activeSessionId && state.relayClosed === false ? 'reserved'
           : CHARGER_STATUSES.includes(charger.status) ? charger.status : 'unknown',
+      ...(charger.supportsWifiSetup === true ? { supportsWifiSetup: true } : {}),
       ...(charger.monitoringOnly === true ? { monitoringOnly: true } : {}),
       ...(charger.deviceManaged || state.lastSeenAt ? { ...state, deviceManaged: charger.deviceManaged === true, maintenance: charger.maintenance === true } : {}),
     };

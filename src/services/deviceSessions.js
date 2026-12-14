@@ -37,7 +37,8 @@ function persistChargerHeartbeat(tx, ref, previous, next, now) {
   const lastSeen = Date.parse(timestamp(previous.lastSeenAt));
   const idleAndStable = next.relayClosed === false &&
     previous.relayClosed === false && previous.status === next.status && !sensorAvailabilityChanged;
-  if (idleAndStable && Number.isFinite(lastSeen) && now.getTime() - lastSeen < IDLE_HEARTBEAT_WRITE_INTERVAL_MS) return;
+  if (!Object.hasOwn(next, 'wifiSetupRequestedUntil') && !Object.hasOwn(next, 'supportsWifiSetup') &&
+      idleAndStable && Number.isFinite(lastSeen) && now.getTime() - lastSeen < IDLE_HEARTBEAT_WRITE_INTERVAL_MS) return;
 
   tx.update(ref, { ...next, lastSeenAt: now, updatedAt: now });
 }
@@ -47,11 +48,19 @@ async function heartbeat(chargerId, token, reading) {
   return db.runTransaction(async tx => {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
     const now = new Date();
+    const supportsWifiSetup = reading.supportsWifiSetup === true;
+    const openWifiSetup = supportsWifiSetup && !data.activeSessionId && relayClosed === false &&
+      Date.parse(timestamp(data.wifiSetupRequestedUntil)) > now.getTime();
+    const wifiChanges = {
+      ...(supportsWifiSetup && data.supportsWifiSetup !== true ? { supportsWifiSetup: true } : {}),
+      ...(openWifiSetup ? { wifiSetupRequestedUntil: null } : {}),
+    };
+    const wifiCommand = openWifiSetup ? { openWifiSetup: true } : {};
     if (data.monitoringOnly === true) {
       if (data.activeSessionId) fail(409, 'Trụ giám sát đang có phiên do backend quản lý.');
       const status = data.status === 'faulted' ? 'faulted' : relayClosed ? 'charging' : 'available';
-      persistChargerHeartbeat(tx, ref, data, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, status }, now);
-      return { sessionId: null, stopRequested: false };
+      persistChargerHeartbeat(tx, ref, data, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, status, ...wifiChanges }, now);
+      return { sessionId: null, stopRequested: false, ...wifiCommand };
     }
     const sessionId = data.activeSessionId || null;
     const sessionRef = sessionId ? sessions().doc(sessionId) : null;
@@ -70,8 +79,24 @@ async function heartbeat(chargerId, token, reading) {
       tx.update(sessionRef, { ...measurements, updatedAt: now,
         ...(session.status === 'active' ? { status: 'charging', startedAt: now } : {}) });
     }
-    persistChargerHeartbeat(tx, ref, data, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, status }, now);
-    return { sessionId, stopRequested: Boolean(session?.stopRequestedAt) || status === 'faulted' || (relayClosed && !sessionId) };
+    persistChargerHeartbeat(tx, ref, data, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, status, ...wifiChanges }, now);
+    return { sessionId, stopRequested: Boolean(session?.stopRequestedAt) || status === 'faulted' || (relayClosed && !sessionId), ...wifiCommand };
+  });
+}
+
+async function requestWifiSetup(chargerId, adminId) {
+  const ref = chargers().doc(chargerId);
+  return db.runTransaction(async tx => {
+    const charger = (await tx.get(ref)).data();
+    if (!charger?.deviceManaged) fail(404, 'Không tìm thấy trụ đã ghép thiết bị.');
+    if (deviceState(charger).offline) fail(409, 'Trụ mất kết nối. Mở cấu hình bằng nút tại trụ.');
+    if (!charger.supportsWifiSetup) fail(409, 'Trụ cần firmware mới để nhận lệnh cấu hình Wi-Fi.');
+    if (charger.activeSessionId || charger.relayClosed !== false || ['charging', 'reserved'].includes(charger.status)) {
+      fail(409, 'Cần dừng sạc và xác nhận relay đã ngắt trước khi cấu hình Wi-Fi.');
+    }
+    const requestedUntil = new Date(Date.now() + 60000);
+    tx.update(ref, { wifiSetupRequestedUntil: requestedUntil, wifiSetupRequestedBy: adminId });
+    return { requestedUntil };
   });
 }
 
@@ -351,4 +376,4 @@ async function reportIdleFault(chargerId, token, eventId, reading) {
   });
 }
 
-module.exports = { checkStart, deviceReceipt, heartbeat, startSession, stopSession, requestStop, cancelUnstartedSession, closeInterruptedSession, reportIdleFault, faultReasons };
+module.exports = { checkStart, deviceReceipt, heartbeat, startSession, stopSession, requestStop, cancelUnstartedSession, closeInterruptedSession, reportIdleFault, requestWifiSetup, faultReasons };

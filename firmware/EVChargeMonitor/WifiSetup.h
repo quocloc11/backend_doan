@@ -67,6 +67,8 @@ class WifiSetup {
     if ((closing && now - closeAt >= 10000) || (!testing && now - activityAt >= 600000)) close();
   }
 
+  void openFromAdmin() { open(); }
+
   bool ready() const { return !portal.active && WiFi.status() == WL_CONNECTED; }
   const char* apiBase() const { return current.api; }
 

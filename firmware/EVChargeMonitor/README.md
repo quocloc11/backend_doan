@@ -14,6 +14,8 @@ Các giá trị có thể hiển thị 0 hoặc gần 0 khi không có nguồn �
 
 Sau khi nạp firmware có tính năng cấu hình Wi-Fi, trụ ưu tiên dùng mạng và API đã lưu trong bộ nhớ ESP32. Nếu chưa có cấu hình đã lưu, trụ dùng giá trị trong `TelemetryConfig.h` làm mặc định. Có thể để hai giá trị Wi-Fi mặc định là `CHANGE_ME` khi nạp thiết bị mới. ID và khóa thiết bị vẫn lấy từ file cấu hình riêng của trụ.
 
+Khi trụ đang online và đã ngắt relay, vào **Admin → Trạm và trụ sạc → Quản lý trụ → Kết nối Wi-Fi → Bật điểm phát ESP32**. Đợi TFT hiện mạng cài đặt, rồi làm từ bước 2. Admin gửi lệnh qua heartbeat. Thông tin Wi-Fi được nhập trực tiếp trên ESP32.
+
 1. Khi trụ chưa có Wi-Fi hoặc không kết nối được khoảng 25 giây, TFT sẽ hiện **CAU HINH WI-FI**. Để mở thủ công khi đổi địa chỉ backend hoặc muốn thay mạng đang hoạt động, ngắt tải, giữ nút test trên **GPIO16**, nhấn và thả **EN/RESET** rồi thả nút GPIO16 khi TFT hiện màn hình cấu hình.
 2. Trên điện thoại, vào cài đặt Wi-Fi và kết nối mạng **EV-Setup-…** với mật khẩu đang hiện trên TFT. Nếu điện thoại báo mạng không có Internet, chọn giữ kết nối với mạng đó.
 3. Mở trình duyệt tại **http://192.168.4.1**. Nhập tên và mật khẩu mạng Wi-Fi **2.4 GHz**. Nếu máy chạy backend đổi IP, điền địa chỉ mới ở dạng `http://<IP LAN của máy>:5000/api`. Nếu IP API vẫn như cũ, có thể để trống ô backend.

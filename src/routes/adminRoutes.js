@@ -13,7 +13,7 @@ const { getAllStationsAdmin, createStation, updateStation, deleteStation } = req
 router.use(verifyAdmin); // Chặn toàn bộ nếu không phải admin
 
 const { voidReceivable, invoiceConfig } = require('../services/sessionInvoices');
-const { requestStop, cancelUnstartedSession, closeInterruptedSession } = require('../services/deviceSessions');
+const { requestStop, cancelUnstartedSession, closeInterruptedSession, requestWifiSetup } = require('../services/deviceSessions');
 const timestamp = require('../models/timestamp');
 
 const { bindRfidForUser } = require('../controllers/rfidController');
@@ -76,6 +76,12 @@ router.patch('/rfid/:id', async (req, res) => {
     tx.update(ref, { locked: req.body.locked });
   });
   return res.json({ success: true });
+});
+
+router.post('/chargers/:id/wifi-setup', async (req, res) => {
+  if (!validId(req.params.id)) return res.sendStatus(400);
+  const data = await requestWifiSetup(req.params.id, req.user.userId);
+  return res.status(202).json({ success: true, data });
 });
 
 router.patch('/chargers/:id/maintenance', async (req, res) => {

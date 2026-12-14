@@ -496,3 +496,16 @@ test('admin reconciles a pending stop only with fresh open relay and preserves r
   assert.equal(documents.Transactions?.['device-' + sessionId], undefined);
   assert.equal((await deviceReceipt('first', secret, sessionId)).status, 'interrupted');
 });
+
+test('Admin Wi-Fi setup is a one-shot request for an idle compatible trụ', async () => {
+  const { requestWifiSetup } = require('../src/services/deviceSessions');
+  const openRelay = { relayClosed: false, supportsWifiSetup: true };
+  await assert.rejects(requestWifiSetup('first', 'admin'), { status: 409 });
+  await heartbeat('first', secret, openRelay);
+  assert.equal(documents.Chargers.first.supportsWifiSetup, true);
+  await requestWifiSetup('first', 'admin');
+  assert.equal((await heartbeat('first', secret, openRelay)).openWifiSetup, true);
+  assert.equal((await heartbeat('first', secret, openRelay)).openWifiSetup, undefined);
+  await startSession('first', secret, 'CARD01');
+  await assert.rejects(requestWifiSetup('first', 'admin'), { status: 409 });
+});

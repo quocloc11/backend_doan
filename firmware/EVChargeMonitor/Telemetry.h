@@ -49,6 +49,7 @@ inline void telemetryWorker(void *) {
     if (connected && xQueueReceive(telemetryQueue, &sample, 0) == pdTRUE) {
       JsonDocument payload, response;
       payload["relayClosed"] = sample.relayClosed;
+      payload["supportsWifiSetup"] = true;
       if (isfinite(sample.voltage)) {
         payload["voltage"] = sample.voltage;
         payload["simulatedVoltage"] = sample.voltage * 70.6f;
@@ -61,6 +62,7 @@ inline void telemetryWorker(void *) {
       serializeJson(payload, body);
       const int status = sendDeviceRequest(url + "/heartbeat", authorization, body, response);
       Serial.printf("[telemetry] %s HTTP %d\n", TELEMETRY_CHARGER_ID, status);
+      if (status == 200 && response["data"]["openWifiSetup"] == true) wifi.openFromAdmin();
       if (ENABLE_BACKEND_SESSIONS && status == 200 && response["data"]["stopRequested"] == true) {
         const char* id = response["data"]["sessionId"] | "";
         StartReply command{};
@@ -72,7 +74,7 @@ inline void telemetryWorker(void *) {
     } else if (!connected) {
       Serial.println("[telemetry] Dang cho Wi-Fi");
     }
-    if (ENABLE_BACKEND_SESSIONS && connected) processSessionRequests(url, authorization);
+    if (ENABLE_BACKEND_SESSIONS && wifi.ready()) processSessionRequests(url, authorization);
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }
