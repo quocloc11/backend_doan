@@ -233,6 +233,9 @@ class WifiSetup {
     html += showPair ? F("<h1>Ghép ESP32</h1>") : F("<h1>Đổi Wi-Fi</h1>");
     if (testing) html += F("<meta http-equiv=refresh content=3><p role=status>Đang thử kết nối…</p>");
     else if (*result) html += String("<p role=status>") + result + "</p>";
+    if (closing && testingPair) {
+      html += F("<script>try{sessionStorage.removeItem('ev.setup.pair');}catch(e){}</script>");
+    }
     if (!testing && !closing) {
       html += F("<form method=post action=/save><input type=hidden name=token value='");
       html += formToken;
@@ -254,13 +257,24 @@ class WifiSetup {
         "<label>Mật khẩu Wi-Fi"
         "<input name=password type=password maxlength=64></label>");
       if (showPair) {
-        html += F("<label>Mã ghép trụ từ Admin"
-          "<input id=pair name=pair type=password maxlength=314 autocomplete=off required></label>"
-          "<script>const p=new URLSearchParams(location.hash.slice(1)).get('pair');"
-          "if(p){document.getElementById('pair').value=p;history.replaceState(null,'',location.pathname+location.search);}</script>");
+        html += F("<input id=pair name=pair type=hidden>"
+          "<p id=pair-status role=status>Quét QR ghép trụ từ Admin để tiếp tục.</p>");
       }
       if (paired() && !showPair) html += F("<p><a href='/?mode=pair'>Ghép thiết bị / thay ESP32</a></p>");
-      html += F("<button>Save</button></form>");
+      html += showPair ? F("<button id=save disabled>Save</button></form>") : F("<button>Save</button></form>");
+      if (showPair) {
+        html += F("<script>"
+          "let p=new URLSearchParams(location.hash.slice(1)).get('pair');"
+          "if(!p){try{p=sessionStorage.getItem('ev.setup.pair');}catch(e){}}"
+          "if(p&&p.length<=314){"
+            "document.getElementById('pair').value=p;"
+            "document.getElementById('pair-status').textContent='Đã nhận mã ghép từ Admin.';"
+            "document.getElementById('save').disabled=false;"
+            "if(location.hash){"
+              "try{sessionStorage.setItem('ev.setup.pair',p);history.replaceState(null,'',location.pathname+location.search);}catch(e){}"
+            "}"
+          "}</script>");
+      }
     }
     server.send(status, "text/html; charset=utf-8", html);
   }
