@@ -78,3 +78,11 @@ npm.cmd run check:session-start -- <ID-document-trong-Chargers> <UID-RFID>
 Thay các tham số bằng giá trị thật, bỏ dấu ngoặc góc. Lệnh chỉ đọc Firestore và in điều kiện đầu tiên đang chặn mở phiên. Lệnh không xác thực khóa ESP32, không tạo phiên và không điều khiển relay. Backend in lý do từ chối tại dòng `[session-start]` trong terminal. Nếu đã nạp sketch mới, Serial Monitor cũng nhận được lý do từ backend.
 
 Nếu backend ghi nhận relay đóng khi chưa có phiên, Admin sẽ có cảnh báo `relay_closed_without_session`. Trạng thái lỗi tiếp tục chặn mở phiên cho đến khi người vận hành kiểm tra thiết bị và xử lý sự cố.
+
+## Dừng tại trụ bằng SW1
+
+Luồng này dùng nút nhấn nhả SW1 kéo GPIO16 xuống GND. Xác nhận chân SW1 theo sơ đồ mạch trước khi nạp. Trên tải LED, khi đang sạc, nhấn SW1 một lần. Relay phải ngắt, TFT tối và đầu đọc RFID tắt anten. Nếu đang có phiên backend, firmware lưu và gửi yêu cầu kết thúc phiên qua luồng thông thường.
+
+Nhả nút rồi nhấn–nhả thêm hai lần, mỗi trạng thái giữ tối thiểu 50 ms. TFT và RFID hoạt động lại khi nút đã nhả. Relay chỉ đóng khi thẻ được xác thực cho phiên mới. Phiên chờ đối soát và khóa do quá dòng hoặc lỗi INA219 tiếp tục được kiểm tra. Thao tác giữ GPIO16 khi khởi động vẫn mở cấu hình Wi-Fi.
+
+Lệnh tắt hiển thị ILI9341 làm màn hình tối. Đèn nền có thể còn sáng mờ nếu chân BL được nối nguồn trực tiếp. Thử trên tải LED điện áp thấp. Chức năng này là dừng bằng firmware, thiết bị dùng điện lưới cần mạch ngắt an toàn độc lập.

@@ -28,7 +28,7 @@
 #define RELAY1_PIN       32
 #define RELAY_ACTIVE     HIGH  // Đổi thành LOW nếu Relay của bạn kích mức thấp
 #define LOAD_PWM_PIN     2     // Nối trực tiếp vào lỗ COM (giữa) của Relay 1
-#define BTN_OVERLOAD_PIN 16    // Nút nhấn test quá tải (nối GPIO 16 và GND)
+#define LOCAL_STOP_PIN   16    // SW1 active-low (GPIO16 và GND)
 
 // --- NGƯỠNG BẢO VỆ & THỜI GIAN GIẢ LẬP ---
 #define NO_LOAD_THRESHOLD_MA 1.5    // Ngưỡng mất tải (LED chạy 3.3V ăn dòng ~5-8mA)
@@ -51,7 +51,7 @@ enum StopReason {
   STOP_OVERLOAD = 2,
   STOP_REMOTE = 3,
   STOP_SENSOR_FAULT,
-  STOP_LOCAL_TEST
+  STOP_LOCAL_SWITCH
 };
 
 // --- ĐỐI TƯỢNG PHẦN CỨNG & LƯU TRỮ NVS ---
@@ -78,10 +78,14 @@ unsigned long lastScanMs = 0;
 unsigned long noLoadStartMs = 0;
 float totalEnergyMWh = 0.0;
 
-// --- BIẾN NÚT NHẤN & GIẢ LẬP QUÁ TẢI ---
-bool btnLastRead = HIGH;
-bool btnStableState = HIGH;
-unsigned long btnDebounceMs = 0;
+// SW1 is also the Wi-Fi setup input when held during boot.
+bool ignoreSwitchUntilRelease = false;
+bool localStopLatched = false;
+bool switchLastRead = HIGH;
+bool switchStable = HIGH;
+unsigned long switchChangedAt = 0;
+uint8_t resetPresses = 0;
+unsigned long stopScreenUntil = 0;
 
 float peakCurrentMa = 0.0;
 
@@ -91,6 +95,7 @@ String requestedUser;
 unsigned long requestStartedMs = 0;
 bool waitingAuthorization = false;
 bool waitingSettlement = false;
+WifiSetupDisplay currentSetupPage{};
 Receipt displayedReceipt{};
 unsigned long receiptShownAt = 0;
 float lastMeterVoltage = NAN, lastMeterCurrent = NAN;
@@ -159,21 +164,6 @@ void handleStationConfigSerial() {
   else if (cmd.equalsIgnoreCase("GET_ID")) {
     Serial.printf("[INFO] Station ID: %s | MAC: %s\n", stationId.c_str(), deviceMac.c_str());
   }
-}
-
-bool isOverloadBtnPressed() {
-  bool reading = digitalRead(BTN_OVERLOAD_PIN);
-  if (reading != btnLastRead) {
-    btnDebounceMs = millis();
-    btnLastRead = reading;
-  }
-  if ((millis() - btnDebounceMs) > 50) {
-    if (reading != btnStableState) {
-      btnStableState = reading;
-      if (btnStableState == LOW) return true;
-    }
-  }
-  return false;
 }
 
 String readUserIdFromBlock4(bool &readSuccess) {
@@ -323,7 +313,7 @@ void drawStopScreen(String user, unsigned long totalSec, StopReason reason) {
     tft.setCursor(20, 82);
     tft.printf("Cham nguong %.0f mA -> Da ngat Relay 1!", MAX_CURRENT_MA);
   }
-  else if (reason == STOP_SENSOR_FAULT || reason == STOP_LOCAL_TEST) {
+  else if (reason == STOP_SENSOR_FAULT || reason == STOP_LOCAL_SWITCH) {
     tft.fillRect(0, 0, 320, 38, ILI9341_RED);
     tft.setTextColor(ILI9341_WHITE);
     tft.setTextSize(2);
@@ -491,29 +481,82 @@ void stopChargingSession(StopReason reason) {
                   stationId.c_str(), activeUser.c_str(), totalSec, totalEnergyMWh);
   }
 
-  drawStopScreen(activeUser, totalSec, reason);
+  if (!localStopLatched) drawStopScreen(activeUser, totalSec, reason);
   activeUser = "";
-  if (ENABLE_BACKEND_SESSIONS && waitingSettlement) return;
-  delay(4000);
-  drawStandbyScreen();
+  if (!localStopLatched && !(ENABLE_BACKEND_SESSIONS && waitingSettlement)) {
+    stopScreenUntil = millis() + 4000;
+  }
+}
+
+void handleLocalStopSwitch() {
+  const bool reading = digitalRead(LOCAL_STOP_PIN);
+  const unsigned long now = millis();
+  if (reading != switchLastRead) {
+    switchLastRead = reading;
+    switchChangedAt = now;
+  }
+
+  // Stop on the first LOW sample. Only reset presses are debounced.
+  if (reading == LOW && !ignoreSwitchUntilRelease && !localStopLatched) {
+    localStopLatched = true;
+    resetPresses = 0;
+    switchStable = LOW;
+    stopScreenUntil = 0;
+    if (isCharging) stopChargingSession(STOP_LOCAL_SWITCH);
+    else {
+      setRelay(false);
+      analogWrite(LOAD_PWM_PIN, 0);
+    }
+    rfid.PCD_AntennaOff();
+    tft.sendCommand(ILI9341_DISPOFF);
+    tft.fillScreen(ILI9341_BLACK);
+    Serial.println("[local-stop] RELAY OFF, TFT OFF, RFID OFF");
+  }
+
+  if (reading != switchStable && now - switchChangedAt >= 50) {
+    switchStable = reading;
+    if (ignoreSwitchUntilRelease) {
+      if (reading == HIGH) ignoreSwitchUntilRelease = false;
+    } else if (localStopLatched && reading == LOW && resetPresses < 2) {
+      ++resetPresses;
+    }
+  }
+
+  if (localStopLatched && resetPresses == 2 && reading == HIGH && switchStable == HIGH &&
+      !waitingAuthorization) {
+    localStopLatched = false;
+    lastScanMs = millis();
+    rfid.PCD_AntennaOn();
+    if (currentSetupPage.active) drawWifiSetupScreen(currentSetupPage);
+    else if (displayedReceipt.valid) drawReceiptScreen(displayedReceipt);
+    else {
+      drawStandbyScreen();
+      if (waitingSettlement) showNoticeBar("DANG CHO DONG PHIEN CU", ILI9341_ORANGE);
+    }
+    tft.sendCommand(ILI9341_DISPON);
+    Serial.println("[local-stop] SW1 da mo khoa");
+  }
 }
 
 void setup() {
   Serial.begin(115200);
+  Serial.setTimeout(10);
   delay(300);
 
   // 1. Khởi tạo định danh trụ từ Flash (Preferences) & đọc MAC
   initStationIdentity();
 
-  // 2. Cấu hình Relay, nguồn PWM ra COM và nút test quá tải
+  // 2. Cấu hình relay, nguồn PWM và SW1
   pinMode(RELAY1_PIN, OUTPUT);
   setRelay(false);
 
   pinMode(LOAD_PWM_PIN, OUTPUT);
   analogWrite(LOAD_PWM_PIN, 0);
 
-  pinMode(BTN_OVERLOAD_PIN, INPUT_PULLUP);
-  const bool setupRequested = digitalRead(BTN_OVERLOAD_PIN) == LOW;
+  pinMode(LOCAL_STOP_PIN, INPUT_PULLUP);
+  const bool setupRequested = digitalRead(LOCAL_STOP_PIN) == LOW;
+  ignoreSwitchUntilRelease = setupRequested;
+  switchLastRead = switchStable = setupRequested ? LOW : HIGH;
 
   // 3. Khởi tạo TFT (HSPI)
   hspi.begin(TFT_SCK, -1, TFT_MOSI, TFT_CS);
@@ -553,6 +596,7 @@ void setup() {
 }
 
 void loop() {
+  handleLocalStopSwitch();
   // 0. Lắng nghe lệnh SET_ID / GET_ID từ Serial Monitor
   handleStationConfigSerial();
 
@@ -567,12 +611,6 @@ void loop() {
     } else {
       queueTelemetry(false);
     }
-  }
-
-  // A local demo exercises relay-off without changing the load PWM.
-  if (!ENABLE_BACKEND_SESSIONS && isCharging && isOverloadBtnPressed()) {
-    stopChargingSession(STOP_LOCAL_TEST);
-    return;
   }
 
   // 3. ĐỌC INA219 BÌNH THƯỜNG (BẢO VỆ RÚT JACK & QUÁ DÒNG THẬT)
@@ -668,10 +706,11 @@ void loop() {
     }
     StartReply reply{};
     if (xQueueReceive(startReplies, &reply, 0) == pdTRUE) {
+      handleLocalStopSwitch();
       waitingAuthorization = false;
       Serial.printf("[rfid-auth] HTTP %d sau %lu ms\n", reply.status, millis() - requestStartedMs);
       if (reply.sessionId[0]) {
-        if (millis() - requestStartedMs <= 15000 && inaOk && !localProtectionLatched && !isCharging &&
+        if (!localStopLatched && millis() - requestStartedMs <= 15000 && inaOk && !localProtectionLatched && !isCharging &&
             sessionStore.putString("activeId", reply.sessionId) == strlen(reply.sessionId)) {
           sessionId = reply.sessionId;
           beginLocalCharge(requestedUser);
@@ -696,15 +735,19 @@ void loop() {
     NetworkUse expected = NetworkUse::Charging;
     networkUse.compare_exchange_strong(expected, NetworkUse::Idle);
   }
-  WifiSetupDisplay setupPage{};
-  if (wifiSetupDisplay && xQueueReceive(wifiSetupDisplay, &setupPage, 0) == pdTRUE) {
-    if (setupPage.active) drawWifiSetupScreen(setupPage);
+  if (wifiSetupDisplay && xQueueReceive(wifiSetupDisplay, &currentSetupPage, 0) == pdTRUE) {
+    if (currentSetupPage.active) drawWifiSetupScreen(currentSetupPage);
     else if (!isCharging) {
       drawStandbyScreen();
       if (waitingSettlement) showNoticeBar("DANG CHO DONG PHIEN CU", ILI9341_ORANGE);
     }
   }
-  if (networkUse.load() == NetworkUse::Setup) return;
+  if (networkUse.load() == NetworkUse::Setup || localStopLatched || ignoreSwitchUntilRelease) return;
+  if (stopScreenUntil) {
+    if (static_cast<int32_t>(now - stopScreenUntil) < 0) return;
+    stopScreenUntil = 0;
+    drawStandbyScreen();
+  }
 
   // 4. ĐỌC THẺ RFID (CHỐNG ĐỌC LẶP 1.5 GIÂY)
   if (now - lastScanMs < 1500) return;
@@ -729,6 +772,8 @@ void loop() {
     showNoticeBar("THE KHONG HOP LE!", ILI9341_RED);
   }
   else if (!isCharging) {
+    handleLocalStopSwitch();
+    if (localStopLatched) return;
     if (localProtectionLatched || !inaOk) {
       showNoticeBar("KHOA BAO VE - KIEM TRA", ILI9341_RED);
     } else if (!ENABLE_BACKEND_SESSIONS) {
