@@ -135,7 +135,7 @@ async function validateStart(tx, data, uid) {
   if ((await tx.get(lock)).exists) fail(409, 'Tài khoản đang có phiên sạc khác.');
   const existingInvoices = await tx.get(sessions().where('userId', '==', card.user_id));
   if (existingInvoices.docs.some(doc => doc.data().amountDue > 0)) fail(409, 'Tài khoản còn phiên chưa thanh toán.');
-  return { card, lock, price, paymentMode };
+  return { card, lock, price, paymentMode, billingScale: billingScaleForStation(data.stationId, station.billingScale) };
 }
 
 function captureIsOpen(capture) {
@@ -205,9 +205,8 @@ async function startSession(chargerId, token, uid, requestId) {
       }
       return { cardCaptured: true, allowed: false };
     }
-    const { card, lock, price, paymentMode } = await validateStart(tx, data, uid);
+    const { card, lock, price, paymentMode, billingScale } = await validateStart(tx, data, uid);
 
-    const billingScale = billingScaleForStation(data.stationId);
     const now = new Date();
     tx.create(lock, { sessionId: session.id });
     tx.create(session, {

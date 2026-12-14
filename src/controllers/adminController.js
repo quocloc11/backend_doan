@@ -2,7 +2,10 @@ const { db } = require('../config/firebase');
 const chargingService = require('../services/chargingService');
 const { validId } = require('../routes/sessionData');
 
+const { validBillingScale } = require('../models/billingEnergy');
+
 const stationFields = {
+  billingScale: validBillingScale,
   name: value => typeof value === 'string' && value.trim().length > 0,
   location: value => typeof value === 'string' && value.trim().length > 0,
   latitude: value => Number.isFinite(value) && Math.abs(value) <= 90,

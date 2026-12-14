@@ -11,7 +11,7 @@ const chargingService = {
       const station = doc.data();
       const { updatedAt, updated_at, start_time, end_time } = station;
       const latest = [updatedAt, updated_at, end_time, start_time].map(timestamp).filter(Boolean).sort().at(-1);
-      const billingScale = billingScaleForStation(doc.id);
+      const billingScale = billingScaleForStation(doc.id, station.billingScale);
       return { ...station, ...(billingScale !== 1 ? { billingScale } : {}), id: doc.id, updatedAt: latest || null };
     });
   },
