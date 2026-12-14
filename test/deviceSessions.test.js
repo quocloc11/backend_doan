@@ -509,3 +509,27 @@ test('Admin Wi-Fi setup is a one-shot request for an idle compatible trụ', asy
   await startSession('first', secret, 'CARD01');
   await assert.rejects(requestWifiSetup('first', 'admin'), { status: 409 });
 });
+
+test('device pairing expires and is single-use with idempotent delivery to the same key', async () => {
+  const { createEnrollment, redeemEnrollment } = require('../src/services/deviceEnrollment');
+  const firstKey = 'a'.repeat(64);
+  const otherKey = 'b'.repeat(64);
+  const grant = createEnrollment('admin');
+  const charger = documents.Chargers.first;
+  charger.enrollment = grant.record;
+
+  charger.activeSessionId = 'active';
+  await assert.rejects(redeemEnrollment('first', grant.code, firstKey), { status: 409 });
+  delete charger.activeSessionId;
+  await assert.rejects(redeemEnrollment('first', '0'.repeat(48), firstKey), { status: 403 });
+
+  await redeemEnrollment('first', grant.code, firstKey);
+  await redeemEnrollment('first', grant.code, firstKey);
+  await assert.rejects(redeemEnrollment('first', grant.code, otherKey), { status: 403 });
+  await assert.rejects(heartbeat('first', secret, { relayClosed: false }), { status: 401 });
+  assert.equal((await heartbeat('first', firstKey, { relayClosed: false })).sessionId, null);
+
+  const expired = createEnrollment('admin');
+  documents.Chargers.first.enrollment = { ...expired.record, expiresAt: new Date(0) };
+  await assert.rejects(redeemEnrollment('first', expired.code, otherKey), { status: 403 });
+});

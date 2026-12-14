@@ -64,7 +64,7 @@ class WifiSetup {
 
     server.handleClient();
     if (testing && now - testedAt >= 1000 && WiFi.status() == WL_CONNECTED && WiFi.SSID() == candidate.ssid) {
-      if (!paired() && !verifyPairing()) {
+      if (testingPair && !verifyPairing()) {
         result = "Da vao Wi-Fi nhung backend khong xac nhan ghep tru. Kiem tra dia chi API va ma ghep.";
         testing = false;
         reconnect();
@@ -114,7 +114,8 @@ class WifiSetup {
   Settings current{}, candidate{};
   WifiSetupDisplay portal{};
   unsigned long disconnectedAt = 0, activityAt = 0, testedAt = 0, closeAt = 0;
-  bool testing = false, closing = false;
+  bool testing = false, closing = false, testingPair = false;
+  String enrollmentCode, enrollmentId, generatedKey;
   char formToken[17]{};
   const char* result = "";
 
@@ -129,7 +130,7 @@ class WifiSetup {
   }
 
   static bool validPair(const String& id, const String& key) {
-    if (!id.length() || id.length() > 120 || key.length() != 64) return false;
+    if (!id.length() || id.length() > 120 || (key.length() != 64 && key.length() != 48)) return false;
     for (unsigned int i = 0; i < id.length(); ++i) {
       const char c = id[i];
       if (!isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') return false;
@@ -144,8 +145,16 @@ class WifiSetup {
     JsonDocument reply;
     const String api = resolveLanApi(candidate.api, true);
     if (!api.length()) return false;
-    const String endpoint = api + "/device/chargers/" + candidate.id + "/heartbeat";
-    return sendDeviceRequest(endpoint, String("Bearer ") + candidate.key,
+    const String endpoint = api + "/device/chargers/" + candidate.id;
+    if (enrollmentCode.length() == 48) {
+      JsonDocument request;
+      request["code"] = enrollmentCode;
+      request["deviceKey"] = candidate.key;
+      String body;
+      serializeJson(request, body);
+      return sendDeviceRequest(endpoint + "/enrollment", "", body, reply) == 200;
+    }
+    return sendDeviceRequest(endpoint + "/heartbeat", String("Bearer ") + candidate.key,
       "{\"relayClosed\":false,\"supportsWifiSetup\":true}", reply) == 200;
   }
 
@@ -178,7 +187,7 @@ class WifiSetup {
     return server.client().localIP() == WiFi.softAPIP();
   }
 
-  void showPage(int status = 200) {
+  void showPage(int status = 200, bool pairMode = false) {
     server.sendHeader("Cache-Control", "no-store");
     String html = F("<!doctype html><html lang=vi><meta charset=utf-8>"
       "<meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -186,7 +195,9 @@ class WifiSetup {
       "padding:0 20px;max-width:460px;color:#123}label{display:block;margin:16px 0}"
       "input,button{display:block;box-sizing:border-box;width:100%;padding:12px;"
       "font:inherit;margin-top:6px}button{background:#076653;color:white;border:0;"
-      "border-radius:8px}</style><h1>Cấu hình Wi-Fi</h1>");
+      "border-radius:8px}</style>");
+    const bool showPair = pairMode || !paired();
+    html += showPair ? F("<h1>Ghép ESP32</h1>") : F("<h1>Đổi Wi-Fi</h1>");
     if (testing) html += F("<meta http-equiv=refresh content=3><p role=status>Đang thử kết nối…</p>");
     else if (*result) html += String("<p role=status>") + result + "</p>";
     if (!testing && !closing) {
@@ -197,8 +208,13 @@ class WifiSetup {
         "<input name=password type=password maxlength=64></label><label>Địa chỉ backend"
         "<input name=api maxlength=128 placeholder='http://ev-charge.local:5000/api'>"
         "</label><small>Để trống để dùng địa chỉ đã lưu.</small>");
-      if (!paired()) html += F("<label>Mã ghép trụ từ Admin"
-        "<input name=pair type=password maxlength=185 autocomplete=off required></label>");
+      if (showPair) {
+        html += F("<label>Mã ghép trụ từ Admin"
+          "<input id=pair name=pair type=password maxlength=185 autocomplete=off required></label>"
+          "<script>const p=new URLSearchParams(location.hash.slice(1)).get('pair');"
+          "if(p){document.getElementById('pair').value=p;history.replaceState(null,'',location.pathname+location.search);}</script>");
+      }
+      if (paired() && !showPair) html += F("<p><a href='/?mode=pair'>Ghép thiết bị / thay ESP32</a></p>");
       html += F("<button>Lưu và kết nối</button></form>");
     }
     server.send(status, "text/html; charset=utf-8", html);
@@ -221,23 +237,40 @@ class WifiSetup {
     }
 
     candidate = current;
-    if (!paired()) {
-      String pair = server.arg("pair");
-      pair.trim();
-      const int separator = pair.indexOf(':');
-      if (separator < 1 || !validPair(pair.substring(0, separator), pair.substring(separator + 1))) {
-        result = "Ma ghep khong hop le. Sao chep lai tu Admin.";
-        showPage(400);
+    String pair = server.arg("pair");
+    pair.trim();
+    testingPair = !paired() || pair.length() > 0;
+    if (testingPair) {
+      if (sessionStore.getString("activeId", "").length() || sessionStore.getBytesLength("pendingStop")) {
+        result = "Thiet bi con phien chua dong. Doi soat truoc khi ghep lai.";
+        showPage(409, true);
         return;
       }
-      strlcpy(candidate.id, pair.substring(0, separator).c_str(), sizeof(candidate.id));
-      strlcpy(candidate.key, pair.substring(separator + 1).c_str(), sizeof(candidate.key));
+      const int separator = pair.indexOf(':');
+      const String id = pair.substring(0, separator < 0 ? 0 : separator);
+      const String code = separator < 0 ? String() : pair.substring(separator + 1);
+      if (!validPair(id, code) || (paired() && code.length() != 48)) {
+        result = "Ma ghep khong hop le. Lay ma moi tu Admin.";
+        showPage(400, true);
+        return;
+      }
+      if (code.length() == 48 && (enrollmentCode != code || enrollmentId != id)) {
+        char key[65]{};
+        for (size_t i = 0; i < 64; i += 8) {
+          snprintf(key + i, 9, "%08lx", static_cast<unsigned long>(esp_random()));
+        }
+        generatedKey = key;
+      }
+      enrollmentCode = code;
+      enrollmentId = id;
+      strlcpy(candidate.id, id.c_str(), sizeof(candidate.id));
+      strlcpy(candidate.key, (code.length() == 48 ? generatedKey : code).c_str(), sizeof(candidate.key));
     }
     copySettings(candidate, ssid.c_str(), password.c_str(), api.c_str());
     activityAt = testedAt = millis();
     testing = true;
     result = "";
-    server.sendHeader("Location", "/", true);
+    server.sendHeader("Location", testingPair ? "/?mode=pair" : "/", true);
     server.send(303);
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(false, false);
@@ -265,7 +298,7 @@ class WifiSetup {
       server.on("/", HTTP_GET, [this]() {
         if (!fromSetupNetwork()) { server.send(403); return; }
         activityAt = millis();
-        showPage();
+        showPage(200, server.arg("mode") == "pair");
       });
       server.on("/save", HTTP_POST, [this]() { save(); });
       routesRegistered = true;

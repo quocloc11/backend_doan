@@ -1,3 +1,4 @@
+const { createEnrollment, requireIdle } = require('../services/deviceEnrollment');
 const { createHash, randomBytes } = require('node:crypto');
 const { energyWindow, energyReport } = require('../models/energyReport');
 // src/routes/adminRoutes.js
@@ -160,6 +161,26 @@ function enableDeviceProtocol(tx, ref, station, enabled) {
   tx.update(ref, { deviceProtocol: 'v2', updatedAt: new Date() });
 }
 
+router.post('/chargers/:id/enrollment', async (req, res) => {
+  if (!validId(req.params.id)) return res.sendStatus(400);
+  const ref = db.collection('Chargers').doc(req.params.id);
+  const { code, expiresAt, record } = createEnrollment(req.user.userId);
+  const chargerCode = await db.runTransaction(async tx => {
+    const charger = (await tx.get(ref)).data();
+    if (!charger) throw Object.assign(new Error('Không tìm thấy trụ.'), { status: 404 });
+    if (charger.monitoringOnly) throw Object.assign(new Error('Trụ chỉ giám sát dùng luồng cấp khóa hiện tại.'), { status: 409 });
+    requireIdle(charger);
+    const stationRef = db.collection('Stations').doc(charger.stationId);
+    const station = (await tx.get(stationRef)).data();
+    enableDeviceProtocol(tx, stationRef, station, req.body?.enableStation);
+    tx.update(ref, { enrollment: record });
+    return charger.code;
+  });
+  res.set('Cache-Control', 'no-store').json({ success: true, data: {
+    id: ref.id, code: chargerCode, pairingCode: ref.id + ':' + code, expiresAt,
+  } });
+});
+
 router.post('/chargers/:id/device-key', async (req, res) => {
   if (!validId(req.params.id)) return res.sendStatus(400);
   const ref = db.collection('Chargers').doc(req.params.id);
@@ -175,7 +196,7 @@ router.post('/chargers/:id/device-key', async (req, res) => {
       const station = (await tx.get(stationRef)).data();
       enableDeviceProtocol(tx, stationRef, station, req.body?.enableStation);
     }
-    tx.update(ref, { deviceKeyHash, deviceManaged: true, lastSeenAt: null, updatedAt: new Date() });
+    tx.update(ref, { deviceKeyHash, enrollment: null, deviceManaged: true, lastSeenAt: null, updatedAt: new Date() });
     return { id: ref.id, code: charger.code, deviceKey, monitoringOnly: charger.monitoringOnly === true };
   });
   res.set('Cache-Control', 'no-store').json({ success: true, data });
@@ -191,6 +212,7 @@ router.post('/stations/:id/chargers', async (req, res) => {
   const chargers = db.collection('Chargers');
   const ref = chargers.doc(id);
   const credentials = req.body?.provision === true ? newDeviceKey() : null;
+  const enrollment = req.body?.provision === 'pairing' ? createEnrollment(req.user.userId) : null;
   await db.runTransaction(async tx => {
     const stationRef = db.collection('Stations').doc(stationId);
     const station = await tx.get(stationRef);
@@ -199,14 +221,16 @@ router.post('/stations/:id/chargers', async (req, res) => {
     if (existing.docs.some(doc => String(doc.data().code || '').toLowerCase() === code.toLowerCase())) {
       throw Object.assign(new Error('Mã trụ đã có trong trạm này.'), { status: 409 });
     }
-    if (credentials) enableDeviceProtocol(tx, stationRef, station.data(), req.body?.enableStation);
+    if (credentials || enrollment) enableDeviceProtocol(tx, stationRef, station.data(), req.body?.enableStation);
     tx.create(ref, { stationId, code, status: 'unknown', updatedAt: new Date(),
       ...(credentials ? { deviceManaged: true, monitoringOnly: false, deviceKeyHash: credentials.deviceKeyHash } : {}),
+      ...(enrollment ? { deviceManaged: true, monitoringOnly: false, enrollment: enrollment.record } : {}),
     });
   });
-  if (credentials) res.set('Cache-Control', 'no-store');
+  if (credentials || enrollment) res.set('Cache-Control', 'no-store');
   return res.status(201).json({ success: true, data: {
     id, stationId, code, ...(credentials ? { deviceKey: credentials.deviceKey } : {}),
+    ...(enrollment ? { pairingCode: id + ':' + enrollment.code, expiresAt: enrollment.expiresAt } : {}),
   } });
 });
 

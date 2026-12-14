@@ -35,7 +35,7 @@ inline int sendDeviceRequest(const String& url, const String& authorization,
   http.setTimeout(1500);
   if (!http.begin(client, url)) return -1;
   http.addHeader("Content-Type", "application/json");
-  http.addHeader("Authorization", authorization);
+  if (authorization.length()) http.addHeader("Authorization", authorization);
   const int status = body.length() ? http.POST(body) : http.GET();
   if (status >= 200 && status < 500) deserializeJson(reply, http.getString());
   http.end();

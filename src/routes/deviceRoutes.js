@@ -1,3 +1,4 @@
+const { redeemEnrollment } = require('../services/deviceEnrollment');
 const router = require('express').Router();
 const { validId } = require('./sessionData');
 const { deviceReceipt, heartbeat, startSession, stopSession, reportIdleFault, faultReasons } = require('../services/deviceSessions');
@@ -11,6 +12,14 @@ router.use('/chargers/:chargerId', (req, res, next) => {
   if (!validId(req.params.chargerId) || Buffer.byteLength(req.params.chargerId) > 120) return res.sendStatus(400);
   req.deviceToken = /^Bearer (\S+)$/i.exec(req.get('authorization') || '')?.[1];
   return next();
+});
+
+router.post('/chargers/:chargerId/enrollment', async (req, res) => {
+  const { code, deviceKey } = req.body || {};
+  if (typeof code !== 'string' || !/^[a-f0-9]{48}$/.test(code) ||
+      typeof deviceKey !== 'string' || !/^[a-f0-9]{64}$/.test(deviceKey)) return res.sendStatus(400);
+  await redeemEnrollment(req.params.chargerId, code, deviceKey);
+  return res.set('Cache-Control', 'no-store').json({ success: true });
 });
 
 router.post('/chargers/:chargerId/heartbeat', async (req, res) => {

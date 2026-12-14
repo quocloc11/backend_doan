@@ -14,7 +14,9 @@ Các giá trị có thể hiển thị 0 hoặc gần 0 khi không có nguồn �
 
 Để nạp cùng một bản firmware lên các ESP32 mới, chép `TelemetryConfig.unpaired.example.h` thành `TelemetryConfig.h`, với hai mục Wi-Fi là `CHANGE_ME`, API mặc định là `http://ev-charge.local:5000/api`, ID trụ để trống, khóa là `CHANGE_ME` và `ENABLE_BACKEND_SESSIONS 1`. Sau khi bật nguồn, ESP32 chưa ghép tự hiện mạng **EV-Setup** và mật khẩu trên TFT.
 
-Trong Admin, chọn **Trạm và trụ sạc → Quản lý trụ → Thêm trụ → Tạo trụ và cấp cấu hình**. Sao chép **Mã ghép trụ**. Trên điện thoại, kết nối điểm phát của ESP32, mở **http://192.168.4.1**, nhập mạng Wi-Fi, địa chỉ API LAN và dán mã ghép. Chỉ lưu khi Wi-Fi kết nối và backend chấp nhận khóa của trụ. Dùng một mã cho đúng một ESP32. Mã có chứa khóa thiết bị, hãy giữ riêng.
+Trong Admin, chọn **Trạm và trụ sạc → Quản lý trụ → Thêm trụ → Tạo trụ và cấp cấu hình**. Mã ghép dùng một lần và có hạn 10 phút. Trên điện thoại, kết nối điểm phát của ESP32 rồi quét QR để mở trang ghép, hoặc mở **http://192.168.4.1** và dán mã. Nhập Wi-Fi và địa chỉ backend rồi lưu. ESP32 tự tạo khóa riêng; mã ghép không chứa khóa này. Kiểm tra telemetry HTTP 200 để xác nhận board online.
+
+Để thay board, dừng sạc, xác nhận tải đã ngắt, rồi chọn **Ghép / Thay ESP32** trên đúng hồ sơ trụ. Sau khi board mới đổi mã thành công, khóa board cũ hết hiệu lực. Nếu board đã cấu hình Wi-Fi, mở **Ghép thiết bị / thay ESP32** trên EV-Setup để hiện ô nhập mã. Phiên đang chờ đóng phải được đối soát trước khi ghép lại. Có thể cấp mã mới khi mã trước hết hạn hoặc bị mất.
 
 ## Tìm backend bằng tên trên mạng demo
 
