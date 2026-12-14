@@ -1,5 +1,5 @@
 function validBillingScale(value) {
-  return Number.isSafeInteger(value) && value >= 1 && value <= 1000000;
+  return Number.isSafeInteger(value) && value >= 1 && value <= 2500000;
 }
 
 function billingScaleForStation(stationId, configuredScale) {

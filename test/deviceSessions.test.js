@@ -104,14 +104,14 @@ test('remote stop waits for relay acknowledgement and stop retry cannot debit tw
 });
 
 test('demo scale is fixed at session start and billing preserves the measured energy', async () => {
-  documents.Stations.station.billingScale = 437500;
+  documents.Stations.station.billingScale = 2500000;
   const { sessionId } = await startSession('first', secret, 'CARD01');
   documents.Stations.station.billingScale = 1;
-  await stopSession('first', secret, sessionId, { relayClosed: false, energyKwh: 0.000001, reason: 'rfid' });
+  await stopSession('first', secret, sessionId, { relayClosed: false, energyKwh: 0.000001077917, reason: 'rfid' });
   const session = documents.ChargingSessions[sessionId];
-  assert.equal(session.billingScale, 437500);
-  assert.equal(session.energyKwh, 0.000001);
-  assert.equal(documents.Users.user.wallet_balance, 18250);
+  assert.equal(session.billingScale, 2500000);
+  assert.equal(session.energyKwh, 0.000001077917);
+  assert.equal(documents.Users.user.wallet_balance, 9221);
 });
 
 test('fault settlement and idle alerts store readings and keep charger blocked', async () => {
