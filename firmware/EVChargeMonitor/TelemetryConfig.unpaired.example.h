@@ -1,0 +1,9 @@
+#pragma once
+
+#define ENABLE_BACKEND_SESSIONS 1
+
+constexpr char TELEMETRY_WIFI_SSID[] = "CHANGE_ME";
+constexpr char TELEMETRY_WIFI_PASSWORD[] = "CHANGE_ME";
+constexpr char TELEMETRY_API_BASE[] = "";
+constexpr char TELEMETRY_CHARGER_ID[] = "";
+constexpr char TELEMETRY_DEVICE_KEY[] = "CHANGE_ME";

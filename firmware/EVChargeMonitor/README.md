@@ -10,9 +10,15 @@ Sketch này dựa trên bản Arduino của trụ đồ án. Tác vụ Wi-Fi/HTT
 
 Các giá trị có thể hiển thị 0 hoặc gần 0 khi không có nguồn đo tại INA219 hoặc không có tải. Không dùng số đo để kết luận tiếp điểm relay đã ngắt cơ học. Phần này chưa nối ví, doanh thu hay phiên v2.
 
+## Ghép ESP32 mới bằng điện thoại
+
+Để nạp cùng một bản firmware lên các ESP32 mới, chép `TelemetryConfig.unpaired.example.h` thành `TelemetryConfig.h`, với hai mục Wi-Fi là `CHANGE_ME`, API mặc định để trống, ID trụ để trống, khóa là `CHANGE_ME` và `ENABLE_BACKEND_SESSIONS 1`. Sau khi bật nguồn, ESP32 chưa ghép tự hiện mạng **EV-Setup** và mật khẩu trên TFT.
+
+Trong Admin, chọn **Trạm và trụ sạc → Quản lý trụ → Thêm trụ → Tạo trụ và cấp cấu hình**. Sao chép **Mã ghép trụ**. Trên điện thoại, kết nối điểm phát của ESP32, mở **http://192.168.4.1**, nhập mạng Wi-Fi, địa chỉ API LAN và dán mã ghép. Chỉ lưu khi Wi-Fi kết nối và backend chấp nhận khóa của trụ. Dùng một mã cho đúng một ESP32. Mã có chứa khóa thiết bị, hãy giữ riêng.
+
 ## Đổi Wi-Fi bằng điện thoại
 
-Sau khi nạp firmware có tính năng cấu hình Wi-Fi, trụ ưu tiên dùng mạng và API đã lưu trong bộ nhớ ESP32. Nếu chưa có cấu hình đã lưu, trụ dùng giá trị trong `TelemetryConfig.h` làm mặc định. Có thể để hai giá trị Wi-Fi mặc định là `CHANGE_ME` khi nạp thiết bị mới. ID và khóa thiết bị vẫn lấy từ file cấu hình riêng của trụ.
+Sau khi nạp firmware có tính năng cấu hình Wi-Fi, trụ ưu tiên dùng mạng và API đã lưu trong bộ nhớ ESP32. Nếu chưa có cấu hình đã lưu, trụ dùng giá trị trong `TelemetryConfig.h` làm mặc định. Có thể để hai giá trị Wi-Fi mặc định là `CHANGE_ME` khi nạp thiết bị mới. Trụ đã ghép dùng ID và khóa đã lưu. Thiết bị cũ vẫn có thể dùng ID và khóa từ file cấu hình riêng.
 
 Khi trụ đang online và đã ngắt relay, vào **Admin → Trạm và trụ sạc → Quản lý trụ → Kết nối Wi-Fi → Bật điểm phát ESP32**. Đợi TFT hiện mạng cài đặt, rồi làm từ bước 2. Admin gửi lệnh qua heartbeat. Thông tin Wi-Fi được nhập trực tiếp trên ESP32.
 

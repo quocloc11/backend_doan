@@ -8,7 +8,9 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <atomic>
+#include <ctype.h>
 #include "TelemetryConfig.h"
+#include "SessionLink.h"
 
 enum class NetworkUse : uint32_t { Idle, Charging, Setup };
 static std::atomic<NetworkUse> networkUse{NetworkUse::Idle};
@@ -28,14 +30,27 @@ class WifiSetup {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     copySettings(current, TELEMETRY_WIFI_SSID, TELEMETRY_WIFI_PASSWORD, TELEMETRY_API_BASE);
+    strlcpy(current.id, TELEMETRY_CHARGER_ID, sizeof(current.id));
+    strlcpy(current.key, TELEMETRY_DEVICE_KEY, sizeof(current.key));
     if (storage.begin("ev_wifi", false)) {
-      const size_t read = storage.getBytesLength("settings") == sizeof(saved)
-        ? storage.getBytes("settings", &saved, sizeof(saved)) : 0;
-      if (read == sizeof(saved) && saved.ssid[32] == '\0' && saved.password[64] == '\0' &&
-          saved.api[128] == '\0' && saved.ssid[0] && validApi(saved.api)) current = saved;
+      Settings saved{};
+      if (storage.getBytesLength("provisioned") == sizeof(saved) &&
+          storage.getBytes("provisioned", &saved, sizeof(saved)) == sizeof(saved) &&
+          saved.ssid[32] == 0 && saved.password[64] == 0 && saved.api[128] == 0 &&
+          saved.id[120] == 0 && saved.key[64] == 0 && saved.id[0] && saved.key[0] &&
+          saved.ssid[0] && validApi(saved.api)) {
+        current = saved;
+      } else {
+        NetworkSettings old{};
+        if (storage.getBytesLength("settings") == sizeof(old) &&
+            storage.getBytes("settings", &old, sizeof(old)) == sizeof(old) &&
+            old.ssid[32] == 0 && old.password[64] == 0 && old.api[128] == 0 && old.ssid[0] && validApi(old.api)) {
+          copySettings(current, old.ssid, old.password, old.api);
+        }
+      }
     }
     reconnect();
-    if (forceSetup || !current.ssid[0] || strcmp(current.ssid, "CHANGE_ME") == 0) open();
+    if (forceSetup || !paired() || !current.ssid[0] || strcmp(current.ssid, "CHANGE_ME") == 0) open();
   }
 
   void tick() {
@@ -48,7 +63,13 @@ class WifiSetup {
 
     server.handleClient();
     if (testing && now - testedAt >= 1000 && WiFi.status() == WL_CONNECTED && WiFi.SSID() == candidate.ssid) {
-      if (storage.putBytes("settings", &candidate, sizeof(candidate)) == sizeof(candidate)) {
+      if (!paired() && !verifyPairing()) {
+        result = "Da vao Wi-Fi nhung backend khong xac nhan ghep tru. Kiem tra dia chi API va ma ghep.";
+        testing = false;
+        reconnect();
+        return;
+      }
+      if (storage.putBytes("provisioned", &candidate, sizeof(candidate)) == sizeof(candidate)) {
         current = candidate;
         result = "Da luu. ESP32 da ket noi Wi-Fi. Hay kiem tra trang thai tru tren Admin.";
         closeAt = now;
@@ -69,20 +90,27 @@ class WifiSetup {
 
   void openFromAdmin() { open(); }
 
-  bool ready() const { return !portal.active && WiFi.status() == WL_CONNECTED; }
+  bool ready() const { return paired() && !portal.active && WiFi.status() == WL_CONNECTED; }
   const char* apiBase() const { return current.api; }
+  const char* chargerId() const { return current.id; }
+  const char* deviceKey() const { return current.key; }
 
  private:
-  struct Settings {
+  struct NetworkSettings {
     char ssid[33]{};
     char password[65]{};
     char api[129]{};
   };
 
+  struct Settings : NetworkSettings {
+    char id[121]{};
+    char key[65]{};
+  };
+
   QueueHandle_t displayQueue;
   Preferences storage;
   WebServer server{IPAddress(192, 168, 4, 1), 80};
-  Settings current{}, saved{}, candidate{};
+  Settings current{}, candidate{};
   WifiSetupDisplay portal{};
   unsigned long disconnectedAt = 0, activityAt = 0, testedAt = 0, closeAt = 0;
   bool testing = false, closing = false;
@@ -93,6 +121,29 @@ class WifiSetup {
     strlcpy(target.ssid, ssid, sizeof(target.ssid));
     strlcpy(target.password, password, sizeof(target.password));
     strlcpy(target.api, api, sizeof(target.api));
+  }
+
+  bool paired() const {
+    return current.id[0] && current.key[0] && strcmp(current.key, "CHANGE_ME") != 0;
+  }
+
+  static bool validPair(const String& id, const String& key) {
+    if (!id.length() || id.length() > 120 || key.length() != 64) return false;
+    for (unsigned int i = 0; i < id.length(); ++i) {
+      const char c = id[i];
+      if (!isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') return false;
+    }
+    for (unsigned int i = 0; i < key.length(); ++i) {
+      if (!isxdigit(static_cast<unsigned char>(key[i]))) return false;
+    }
+    return true;
+  }
+
+  bool verifyPairing() {
+    JsonDocument reply;
+    const String endpoint = String(candidate.api) + "/device/chargers/" + candidate.id + "/heartbeat";
+    return sendDeviceRequest(endpoint, String("Bearer ") + candidate.key,
+      "{\"relayClosed\":false,\"supportsWifiSetup\":true}", reply) == 200;
   }
 
   static bool validApi(const String& api) {
@@ -142,8 +193,10 @@ class WifiSetup {
         "<input name=ssid maxlength=32 required></label><label>Mật khẩu Wi-Fi"
         "<input name=password type=password maxlength=64></label><label>Địa chỉ backend"
         "<input name=api maxlength=128 placeholder='http://192.168.1.13:5000/api'>"
-        "</label><small>Để trống để dùng địa chỉ đã lưu.</small>"
-        "<button>Lưu và kết nối</button></form>");
+        "</label><small>Để trống để dùng địa chỉ đã lưu.</small>");
+      if (!paired()) html += F("<label>Mã ghép trụ từ Admin"
+        "<input name=pair type=password maxlength=185 autocomplete=off required></label>");
+      html += F("<button>Lưu và kết nối</button></form>");
     }
     server.send(status, "text/html; charset=utf-8", html);
   }
@@ -164,6 +217,19 @@ class WifiSetup {
       return;
     }
 
+    candidate = current;
+    if (!paired()) {
+      String pair = server.arg("pair");
+      pair.trim();
+      const int separator = pair.indexOf(':');
+      if (separator < 1 || !validPair(pair.substring(0, separator), pair.substring(separator + 1))) {
+        result = "Ma ghep khong hop le. Sao chep lai tu Admin.";
+        showPage(400);
+        return;
+      }
+      strlcpy(candidate.id, pair.substring(0, separator).c_str(), sizeof(candidate.id));
+      strlcpy(candidate.key, pair.substring(separator + 1).c_str(), sizeof(candidate.key));
+    }
     copySettings(candidate, ssid.c_str(), password.c_str(), api.c_str());
     activityAt = testedAt = millis();
     testing = true;

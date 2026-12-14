@@ -33,7 +33,6 @@ inline void queueTelemetry(bool relayClosed, float voltage = NAN, float current 
 inline void telemetryWorker(void *) {
   WifiSetup wifi(wifiSetupDisplay);
   wifi.begin(forceWifiSetup);
-  const String authorization = String("Bearer ") + TELEMETRY_DEVICE_KEY;
   unsigned long lastSend = millis() - 5000;
   for (;;) {
     wifi.tick();
@@ -44,7 +43,8 @@ inline void telemetryWorker(void *) {
     }
     lastSend = now;
     const bool connected = wifi.ready();
-    const String url = String(wifi.apiBase()) + "/device/chargers/" + TELEMETRY_CHARGER_ID;
+    const String url = String(wifi.apiBase()) + "/device/chargers/" + wifi.chargerId();
+    const String authorization = String("Bearer ") + wifi.deviceKey();
     TelemetrySample sample;
     if (connected && xQueueReceive(telemetryQueue, &sample, 0) == pdTRUE) {
       JsonDocument payload, response;
@@ -61,7 +61,7 @@ inline void telemetryWorker(void *) {
       String body;
       serializeJson(payload, body);
       const int status = sendDeviceRequest(url + "/heartbeat", authorization, body, response);
-      Serial.printf("[telemetry] %s HTTP %d\n", TELEMETRY_CHARGER_ID, status);
+      Serial.printf("[telemetry] %s HTTP %d\n", wifi.chargerId(), status);
       if (status == 200 && response["data"]["openWifiSetup"] == true) wifi.openFromAdmin();
       if (ENABLE_BACKEND_SESSIONS && status == 200 && response["data"]["stopRequested"] == true) {
         const char* id = response["data"]["sessionId"] | "";
