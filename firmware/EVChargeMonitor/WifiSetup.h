@@ -56,8 +56,8 @@ class WifiSetup {
   }
 
   void tick() {
-    const unsigned long now = millis();
     if (!portal.active) {
+      const unsigned long now = millis();
       if (WiFi.status() == WL_CONNECTED) disconnectedAt = now;
       else if (now - disconnectedAt >= 25000) open();
       return;
@@ -65,6 +65,8 @@ class WifiSetup {
 
     dns.processNextRequest();
     server.handleClient();
+    // GET and POST handlers can advance activityAt or testedAt while serving a request.
+    const unsigned long now = millis();
     if (testing && now - testedAt >= 1000 && WiFi.status() == WL_CONNECTED && WiFi.SSID() == candidate.ssid) {
       if (testingPair && !verifyPairing()) {
         result = "Da vao Wi-Fi nhung backend khong xac nhan ghep tru. Kiem tra dia chi API va ma ghep.";
@@ -75,7 +77,7 @@ class WifiSetup {
       if (storage.putBytes("provisioned", &candidate, sizeof(candidate)) == sizeof(candidate)) {
         current = candidate;
         result = "Da luu. ESP32 da ket noi Wi-Fi. Hay kiem tra trang thai tru tren Admin.";
-        closeAt = now;
+        closeAt = millis();
         closing = true;
       } else {
         result = "Khong ghi duoc bo nho ESP32. Cau hinh cu van duoc giu.";
@@ -88,7 +90,14 @@ class WifiSetup {
       reconnect();
     }
 
-    if ((closing && now - closeAt >= 10000) || (!testing && now - activityAt >= 600000)) close();
+    const unsigned long afterWork = millis();
+    if (closing && afterWork - closeAt >= 10000) {
+      Serial.println("[wifi-setup] Dong diem phat sau khi luu cau hinh.");
+      close();
+    } else if (!closing && !testing && afterWork - activityAt >= 600000) {
+      Serial.println("[wifi-setup] Dong diem phat do khong thao tac.");
+      close();
+    }
   }
 
   void openFromAdmin() { open(); }
