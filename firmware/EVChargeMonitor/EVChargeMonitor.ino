@@ -205,38 +205,42 @@ bool isRegisteredUser(String userId) {
 }
 
 // --- GIAO DIỆN MÀN HÌNH TFT ---
+constexpr uint16_t TFT_PANEL = 0x1106;
+constexpr uint16_t TFT_MUTED = 0xAD7A;
+
+void screenHeader(const char* title, uint16_t accent) {
+  tft.fillRect(0, 0, 320, 43, TFT_PANEL);
+  tft.fillRect(0, 0, 5, 43, accent);
+  tft.setTextWrap(false);
+  tft.setTextSize(2);
+  tft.setTextColor(ILI9341_WHITE);
+  tft.setCursor(12, 8);
+  tft.print(title);
+  tft.setTextSize(1);
+  tft.setTextColor(TFT_MUTED);
+  tft.setCursor(13, 30);
+  tft.print(stationId);
+}
+
 void drawStandbyScreen() {
   tft.fillScreen(ILI9341_BLACK);
-  tft.fillRect(0, 0, 320, 36, ILI9341_NAVY);
-  tft.setTextColor(ILI9341_WHITE);
+  const bool ready = inaOk && !localProtectionLatched;
+  screenHeader(ready ? "SAN SANG" : "CAN KIEM TRA", ready ? ILI9341_GREEN : ILI9341_RED);
+
+  tft.fillRoundRect(12, 55, 296, 117, 8, TFT_PANEL);
+  tft.setTextColor(ready ? ILI9341_CYAN : ILI9341_ORANGE);
   tft.setTextSize(2);
-  tft.setCursor(16, 10);
-  tft.print(stationId + " - SAN SANG");
-
-  tft.setCursor(20, 48);
-  if (inaOk) {
-    tft.setTextColor(ILI9341_GREEN);
-    tft.print("INA219 (0x40): OK");
-  } else {
-    tft.setTextColor(ILI9341_RED);
-    tft.print("INA219 (0x40): LOI!");
-  }
-
-  tft.setTextColor(ILI9341_CYAN);
-  tft.setCursor(20, 86);
-  tft.print("1. Cam Jack DC 5.5mm");
-  tft.setCursor(20, 118);
-  tft.print("2. Quet the de BAT sac");
-
-  tft.setTextColor(ILI9341_DARKGREY);
-  tft.setCursor(20, 160);
-  tft.print("Relay: TAT | 0.0 mA");
-
-  // Hiển thị MAC ở chân màn hình để tiện đăng ký lên Web
-  tft.setTextColor(ILI9341_LIGHTGREY);
+  tft.setCursor(24, 69);
+  tft.print(ready ? "Quet the RFID" : "Khoa bao ve");
   tft.setTextSize(1);
-  tft.setCursor(20, 218);
-  tft.print("MAC: " + deviceMac);
+  tft.setTextColor(ILI9341_WHITE);
+  tft.setCursor(24, 104);
+  tft.print(ready ? "1. Cam dau sac" : "Chua the bat dau sac");
+  tft.setCursor(24, 123);
+  tft.print(ready ? "2. Ap the vao dau doc" : "Kiem tra cam bien va tai");
+  tft.setCursor(24, 147);
+  tft.setTextColor(TFT_MUTED);
+  tft.printf("INA219: %s  |  Relay: NGAT", inaOk ? "OK" : "LOI");
 }
 
 void drawWifiSetupScreen(const WifiSetupDisplay& page) {
@@ -257,45 +261,48 @@ void drawWifiSetupScreen(const WifiSetupDisplay& page) {
   tft.print("Mo 192.168.4.1");
 }
 
+void drawMetricTile(int x, int y, const char* label, const char* unit) {
+  tft.fillRoundRect(x, y, 144, 61, 7, TFT_PANEL);
+  tft.setTextSize(1);
+  tft.setTextColor(TFT_MUTED);
+  tft.setCursor(x + 9, y + 8);
+  tft.printf("%s  %s", label, unit);
+}
+
 void drawChargingScreen() {
   tft.fillScreen(ILI9341_BLACK);
-  tft.fillRect(0, 0, 320, 36, ILI9341_DARKGREEN);
-  tft.setTextColor(ILI9341_WHITE);
-  tft.setTextSize(2);
-  tft.setCursor(16, 10);
-  tft.print(stationId + " - DANG SAC");
+  screenHeader("DANG SAC", ILI9341_GREEN);
+  drawMetricTile(12, 50, "DIEN AP", "V");
+  drawMetricTile(164, 50, "DONG DIEN", "mA");
+  drawMetricTile(12, 118, "CONG SUAT", "mW");
+  drawMetricTile(164, 118, "THOI GIAN", "phut:giay");
 
-  tft.setTextColor(ILI9341_CYAN);
-  tft.setCursor(15, 46);
-  tft.print("User: ");
-  tft.print(activeUser);
-
-  tft.setTextColor(ILI9341_LIGHTGREY);
+  tft.setTextColor(TFT_MUTED);
   tft.setTextSize(1);
-  tft.setCursor(10, 224);
-  tft.print(ENABLE_BACKEND_SESSIONS
-    ? "Quet lai cung the RFID de dung sac"
-    : "Quet " + activeUser + ": TAT | Nut GPIO16: Test QUA TAI");
+  tft.setCursor(12, 226);
+  tft.print("Quet lai cung the RFID de dung sac");
 }
 
 void updateChargingMetrics(float busV, float currentMa, float powerMw, unsigned long sec, bool isWarn) {
-  tft.setTextColor(isWarn ? ILI9341_RED : ILI9341_YELLOW, ILI9341_BLACK);
+  tft.setTextColor(isWarn ? ILI9341_ORANGE : ILI9341_WHITE, TFT_PANEL);
   tft.setTextSize(2);
-  tft.setCursor(15, 74);  tft.printf("Dien ap  : %5.2f V   ", busV);
-  tft.setCursor(15, 100); tft.printf("Dong tai : %5.1f mA  ", currentMa);
-  tft.setCursor(15, 126); tft.printf("Cong suat: %5.1f mW  ", powerMw);
-
-  tft.setTextColor(ILI9341_GREEN, ILI9341_BLACK);
-  tft.setCursor(15, 156);
-  tft.printf("T: %02lu:%02lu | %.2f mWh  ", sec / 60, sec % 60, totalEnergyMWh);
+  tft.setCursor(21, 77);  tft.printf("%9.2f", busV);
+  tft.setCursor(173, 77); tft.printf("%9.1f", currentMa);
+  tft.setCursor(21, 145); tft.printf("%9.1f", powerMw);
+  tft.setCursor(173, 145); tft.printf("%6lu:%02lu", sec / 60, sec % 60);
+  tft.setTextSize(1);
+  tft.setTextColor(ILI9341_CYAN, ILI9341_BLACK);
+  tft.setCursor(12, 184);
+  tft.printf("Dien nang do: %.4f mWh      ", totalEnergyMWh);
 }
 
 void showNoticeBar(String msg, uint16_t bgColor) {
-  tft.fillRect(10, 190, 300, 26, bgColor);
+  tft.fillRoundRect(10, 195, 300, 24, 5, TFT_PANEL);
+  tft.fillRect(10, 198, 3, 18, bgColor);
   tft.setTextColor(ILI9341_WHITE);
-  tft.setTextSize(2);
-  tft.setCursor(16, 195);
-  tft.print(msg);
+  tft.setTextSize(msg.length() > 24 ? 1 : 2);
+  tft.setCursor(18, msg.length() > 24 ? 203 : 200);
+  tft.print(msg.substring(0, 46));
 }
 
 void drawStopScreen(String user, unsigned long totalSec, StopReason reason) {
@@ -342,7 +349,7 @@ void drawStopScreen(String user, unsigned long totalSec, StopReason reason) {
     tft.setTextColor(ILI9341_WHITE);
     tft.setTextSize(2);
     tft.setCursor(20, 11);
-    tft.print(stationId + " - DUNG SAC");
+    tft.print("DA DUNG SAC");
   }
 
   tft.setTextColor(ILI9341_YELLOW);
@@ -367,11 +374,9 @@ void drawStopScreen(String user, unsigned long totalSec, StopReason reason) {
 
 void drawReceiptScreen(const Receipt& receipt) {
   tft.fillScreen(ILI9341_BLACK);
-  tft.fillRect(0, 0, 320, 35, ILI9341_NAVY);
+  screenHeader("HOA DON PHIEN SAC", receipt.dueVnd > 0 ? ILI9341_ORANGE : ILI9341_GREEN);
   tft.setTextColor(ILI9341_WHITE);
   tft.setTextSize(2);
-  tft.setCursor(12, 10);
-  tft.print("HOA DON PHIEN SAC");
   if (receipt.qrSize && receipt.dueVnd > 0) {
     tft.setTextSize(1);
     tft.setCursor(12, 52);
@@ -611,7 +616,7 @@ void loop() {
         }
       } else if (noLoadStartMs != 0) {
         noLoadStartMs = 0;
-        tft.fillRect(10, 190, 300, 26, ILI9341_BLACK);
+        tft.fillRect(10, 195, 300, 24, ILI9341_BLACK);
       }
     }
 
@@ -664,6 +669,7 @@ void loop() {
     StartReply reply{};
     if (xQueueReceive(startReplies, &reply, 0) == pdTRUE) {
       waitingAuthorization = false;
+      Serial.printf("[rfid-auth] HTTP %d sau %lu ms\n", reply.status, millis() - requestStartedMs);
       if (reply.sessionId[0]) {
         if (millis() - requestStartedMs <= 15000 && inaOk && !localProtectionLatched && !isCharging &&
             sessionStore.putString("activeId", reply.sessionId) == strlen(reply.sessionId)) {
@@ -674,7 +680,10 @@ void loop() {
           finalizeBackendSession(reply.sessionId, 0, "user_stop", 0, NAN, NAN);
         }
       } else {
-        showNoticeBar("BACKEND TU CHOI SAC", ILI9341_RED);
+        const char* message = reply.status == 403 ? "KIEM TRA LIEN KET THE" :
+          reply.status == 409 ? "TRU HOAC TAI KHOAN BAN" :
+          reply.status == 401 ? "KIEM TRA KHOA THIET BI" : "BACKEND TU CHOI SAC";
+        showNoticeBar(message, ILI9341_RED);
       }
     }
   }

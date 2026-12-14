@@ -34,28 +34,52 @@ inline void telemetryWorker(void *) {
   WifiSetup wifi(wifiSetupDisplay);
   wifi.begin(forceWifiSetup);
   bool refreshAddress = true;
-  unsigned long lastSend = millis() - 5000;
+  constexpr unsigned long activeInterval = 5000;
+  constexpr unsigned long idleInterval = 12000;
+  constexpr unsigned long sessionRetryInterval = 5000;
+  constexpr unsigned long backgroundSessionInterval = 12000;
+  unsigned long lastSend = millis() - idleInterval;
+  unsigned long lastSessionRequest = millis() - backgroundSessionInterval;
+  bool sessionJobWasPending = false;
+  bool lastRelayClosed = false;
   for (;;) {
     wifi.tick();
     const unsigned long now = millis();
-    if (now - lastSend < 5000) {
+    TelemetrySample sample{};
+    const bool hasSample = xQueuePeek(telemetryQueue, &sample, 0) == pdTRUE;
+    const bool relayChanged = hasSample && sample.relayClosed != lastRelayClosed;
+    const unsigned long heartbeatInterval = hasSample && sample.relayClosed ? activeInterval : idleInterval;
+    const bool heartbeatDue = now - lastSend >= heartbeatInterval ||
+      (relayChanged && now - lastSend >= sessionRetryInterval);
+    const bool hasSessionJob = ENABLE_BACKEND_SESSIONS &&
+      (uxQueueMessagesWaiting(startJobs) || uxQueueMessagesWaiting(stopJobs));
+    const bool sessionDue = ENABLE_BACKEND_SESSIONS &&
+      ((hasSessionJob && !sessionJobWasPending) || now - lastSessionRequest >=
+      (hasSessionJob ? sessionRetryInterval : backgroundSessionInterval));
+    sessionJobWasPending = hasSessionJob;
+    if (!heartbeatDue && !sessionDue) {
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
     }
-    lastSend = now;
     const bool connected = wifi.ready();
     const String api = connected ? resolveLanApi(wifi.apiBase(), refreshAddress) : String();
     if (!api.length()) {
       refreshAddress = true;
-      Serial.println(connected ? "[telemetry] Dang tim backend trong mang LAN" : "[telemetry] Dang cho Wi-Fi/cau hinh");
+      if (heartbeatDue) lastSend = now;
+      if (sessionDue) lastSessionRequest = now;
+      if (heartbeatDue) Serial.println(connected ? "[telemetry] Dang tim backend trong mang LAN" : "[telemetry] Dang cho Wi-Fi/cau hinh");
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
     }
     refreshAddress = false;
     const String url = api + "/device/chargers/" + wifi.chargerId();
     const String authorization = String("Bearer ") + wifi.deviceKey();
-    TelemetrySample sample;
-    if (xQueueReceive(telemetryQueue, &sample, 0) == pdTRUE) {
+    if (sessionDue && hasSessionJob) {
+      lastSessionRequest = millis();
+      processSessionRequests(url, authorization);
+    }
+    if (heartbeatDue) lastSend = millis();
+    if (heartbeatDue && xQueueReceive(telemetryQueue, &sample, 0) == pdTRUE) {
       JsonDocument payload, response;
       payload["relayClosed"] = sample.relayClosed;
       payload["supportsWifiSetup"] = true;
@@ -72,6 +96,7 @@ inline void telemetryWorker(void *) {
       const int status = sendDeviceRequest(url + "/heartbeat", authorization, body, response);
       Serial.printf("[telemetry] %s HTTP %d\n", wifi.chargerId(), status);
       refreshAddress = status < 0;
+      if (status == 200) lastRelayClosed = sample.relayClosed;
       if (status == 200 && response["data"]["openWifiSetup"] == true) wifi.openFromAdmin();
       if (ENABLE_BACKEND_SESSIONS && status == 200 && response["data"]["stopRequested"] == true) {
         const char* id = response["data"]["sessionId"] | "";
@@ -82,7 +107,10 @@ inline void telemetryWorker(void *) {
         }
       }
     }
-    if (ENABLE_BACKEND_SESSIONS && wifi.ready()) processSessionRequests(url, authorization);
+    if (sessionDue && !hasSessionJob && wifi.ready()) {
+      lastSessionRequest = millis();
+      processSessionRequests(url, authorization);
+    }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }

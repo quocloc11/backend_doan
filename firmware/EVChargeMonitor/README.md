@@ -53,6 +53,12 @@ Khi phiên RFID v2 dừng, ESP32 ngắt relay tại chỗ rồi gửi kết qu�
 
 Xem lại hóa đơn bất cứ lúc nào trong App > Lịch sử sạc. Tiền trừ ví và tiền QR có ngày thực thu riêng trong Firestore. Doanh thu lọc theo giờ Việt Nam và chỉ cộng phần thực thu nằm trong kỳ. Kết quả bằng 0 đồng được hiển thị là không phát sinh phí. Thử thu tiền bằng fixture trên Emulator trước khi kết nối gateway thật.
 
+## Đo thời gian phản hồi và kiểm tra lưu lượng
+
+Lượt quẹt mới được ưu tiên gửi ngay khi tác vụ mạng rảnh. Kiểm tra dòng `[rfid-auth] HTTP ... sau ... ms` trong Serial Monitor để đo từ lúc đọc UID đến lúc firmware nhận kết quả. Đo vài lượt trên cùng mạng và dùng phiên thử riêng. Bao gồm cả thời gian backend/Firestore, nên kết quả thực tế phụ thuộc mạng và máy chủ.
+
+ESP32 gửi heartbeat khoảng 12 giây một lần khi relay ngắt, 5 giây khi đóng. Chuyển trạng thái relay được gửi sớm. Bản tin mở và đóng phiên đi theo hàng riêng, hóa đơn chờ cập nhật khoảng 12 giây một lần. Một trụ rảnh gửi khoảng 7.200 heartbeat/ngày, so với 17.280 khi dùng chu kỳ 5 giây suốt ngày. Đây là số yêu cầu ước tính, không phải tổng lượt đọc Firestore. Giám sát số đọc thực tế trong Firestore Usage. Với môi trường trình diễn có nhiều trụ chạy liên tục, Firestore Emulator cho phép thử riêng với dữ liệu demo.
+
 ## Kiểm tra khi TFT báo backend từ chối sạc
 
 Trong Git Bash của backend, với cùng cấu hình Firestore và thanh toán đang dùng khi chạy server:
