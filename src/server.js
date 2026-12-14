@@ -51,6 +51,11 @@ app.use((error, req, res, next) => {
 
 // Khởi động Server
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`🚀 Node.js Backend chuẩn doanh nghiệp đang chạy tại cổng http://localhost:${PORT}`);
+  if (process.env.EV_LAN_DISCOVERY === '1') {
+    const stopDiscovery = require('./services/lanDiscovery').advertiseBackend();
+    server.once('close', stopDiscovery);
+    console.log(`[lan-discovery] http://ev-charge.local:${PORT}/api`);
+  }
 });

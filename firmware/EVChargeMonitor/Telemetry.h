@@ -33,6 +33,7 @@ inline void queueTelemetry(bool relayClosed, float voltage = NAN, float current 
 inline void telemetryWorker(void *) {
   WifiSetup wifi(wifiSetupDisplay);
   wifi.begin(forceWifiSetup);
+  bool refreshAddress = true;
   unsigned long lastSend = millis() - 5000;
   for (;;) {
     wifi.tick();
@@ -43,10 +44,18 @@ inline void telemetryWorker(void *) {
     }
     lastSend = now;
     const bool connected = wifi.ready();
-    const String url = String(wifi.apiBase()) + "/device/chargers/" + wifi.chargerId();
+    const String api = connected ? resolveLanApi(wifi.apiBase(), refreshAddress) : String();
+    if (!api.length()) {
+      refreshAddress = true;
+      Serial.println(connected ? "[telemetry] Dang tim backend trong mang LAN" : "[telemetry] Dang cho Wi-Fi/cau hinh");
+      vTaskDelay(pdMS_TO_TICKS(20));
+      continue;
+    }
+    refreshAddress = false;
+    const String url = api + "/device/chargers/" + wifi.chargerId();
     const String authorization = String("Bearer ") + wifi.deviceKey();
     TelemetrySample sample;
-    if (connected && xQueueReceive(telemetryQueue, &sample, 0) == pdTRUE) {
+    if (xQueueReceive(telemetryQueue, &sample, 0) == pdTRUE) {
       JsonDocument payload, response;
       payload["relayClosed"] = sample.relayClosed;
       payload["supportsWifiSetup"] = true;
@@ -62,6 +71,7 @@ inline void telemetryWorker(void *) {
       serializeJson(payload, body);
       const int status = sendDeviceRequest(url + "/heartbeat", authorization, body, response);
       Serial.printf("[telemetry] %s HTTP %d\n", wifi.chargerId(), status);
+      refreshAddress = status < 0;
       if (status == 200 && response["data"]["openWifiSetup"] == true) wifi.openFromAdmin();
       if (ENABLE_BACKEND_SESSIONS && status == 200 && response["data"]["stopRequested"] == true) {
         const char* id = response["data"]["sessionId"] | "";
@@ -71,8 +81,6 @@ inline void telemetryWorker(void *) {
           xQueueOverwrite(remoteStops, &command);
         }
       }
-    } else if (!connected) {
-      Serial.println("[telemetry] Dang cho Wi-Fi");
     }
     if (ENABLE_BACKEND_SESSIONS && wifi.ready()) processSessionRequests(url, authorization);
     vTaskDelay(pdMS_TO_TICKS(20));

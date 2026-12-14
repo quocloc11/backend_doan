@@ -11,6 +11,7 @@
 #include <ctype.h>
 #include "TelemetryConfig.h"
 #include "SessionLink.h"
+#include "LanApi.h"
 
 enum class NetworkUse : uint32_t { Idle, Charging, Setup };
 static std::atomic<NetworkUse> networkUse{NetworkUse::Idle};
@@ -141,7 +142,9 @@ class WifiSetup {
 
   bool verifyPairing() {
     JsonDocument reply;
-    const String endpoint = String(candidate.api) + "/device/chargers/" + candidate.id + "/heartbeat";
+    const String api = resolveLanApi(candidate.api, true);
+    if (!api.length()) return false;
+    const String endpoint = api + "/device/chargers/" + candidate.id + "/heartbeat";
     return sendDeviceRequest(endpoint, String("Bearer ") + candidate.key,
       "{\"relayClosed\":false,\"supportsWifiSetup\":true}", reply) == 200;
   }
@@ -192,7 +195,7 @@ class WifiSetup {
       html += F("'><label>Tên Wi-Fi (2.4 GHz)"
         "<input name=ssid maxlength=32 required></label><label>Mật khẩu Wi-Fi"
         "<input name=password type=password maxlength=64></label><label>Địa chỉ backend"
-        "<input name=api maxlength=128 placeholder='http://192.168.1.13:5000/api'>"
+        "<input name=api maxlength=128 placeholder='http://ev-charge.local:5000/api'>"
         "</label><small>Để trống để dùng địa chỉ đã lưu.</small>");
       if (!paired()) html += F("<label>Mã ghép trụ từ Admin"
         "<input name=pair type=password maxlength=185 autocomplete=off required></label>");

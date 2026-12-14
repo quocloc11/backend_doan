@@ -12,9 +12,15 @@ Các giá trị có thể hiển thị 0 hoặc gần 0 khi không có nguồn �
 
 ## Ghép ESP32 mới bằng điện thoại
 
-Để nạp cùng một bản firmware lên các ESP32 mới, chép `TelemetryConfig.unpaired.example.h` thành `TelemetryConfig.h`, với hai mục Wi-Fi là `CHANGE_ME`, API mặc định để trống, ID trụ để trống, khóa là `CHANGE_ME` và `ENABLE_BACKEND_SESSIONS 1`. Sau khi bật nguồn, ESP32 chưa ghép tự hiện mạng **EV-Setup** và mật khẩu trên TFT.
+Để nạp cùng một bản firmware lên các ESP32 mới, chép `TelemetryConfig.unpaired.example.h` thành `TelemetryConfig.h`, với hai mục Wi-Fi là `CHANGE_ME`, API mặc định là `http://ev-charge.local:5000/api`, ID trụ để trống, khóa là `CHANGE_ME` và `ENABLE_BACKEND_SESSIONS 1`. Sau khi bật nguồn, ESP32 chưa ghép tự hiện mạng **EV-Setup** và mật khẩu trên TFT.
 
 Trong Admin, chọn **Trạm và trụ sạc → Quản lý trụ → Thêm trụ → Tạo trụ và cấp cấu hình**. Sao chép **Mã ghép trụ**. Trên điện thoại, kết nối điểm phát của ESP32, mở **http://192.168.4.1**, nhập mạng Wi-Fi, địa chỉ API LAN và dán mã ghép. Chỉ lưu khi Wi-Fi kết nối và backend chấp nhận khóa của trụ. Dùng một mã cho đúng một ESP32. Mã có chứa khóa thiết bị, hãy giữ riêng.
+
+## Tìm backend bằng tên trên mạng demo
+
+Trong file `.env` của backend, đặt `EV_LAN_DISCOVERY=1` rồi khởi động lại. Khi cổng là 5000, đặt API của ESP32 thành `http://ev-charge.local:5000/api` trên trang EV-Setup. Firmware mới sẽ hỏi tên này bằng mDNS, nhận IPv4 hiện tại của máy chạy backend và tra lại khi mất kết nối hoặc khi hết thời gian lưu tạm. Nếu trụ từng lưu IP số, đổi URL một lần trên EV-Setup để bật cách tra tên.
+
+Laptop và ESP32 cần chung mạng LAN cho phép thiết bị liên lạc với nhau và cho phép mDNS (UDP 5353) cùng HTTP cổng 5000. Thử trước trên mạng riêng hoặc hotspot 2.4 GHz. Nếu mạng của hội trường chặn multicast, dùng hotspot riêng hoặc nhập IP LAN hiện tại qua EV-Setup. Bản demo dùng HTTP trong mạng tin cậy. Khi triển khai thực tế, dùng tên miền HTTPS của backend và firmware xác thực chứng chỉ máy chủ.
 
 ## Đổi Wi-Fi bằng điện thoại
 
