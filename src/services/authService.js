@@ -6,11 +6,14 @@ const jwt = require('jsonwebtoken');
 
 const authService = {
   // 1. Đăng ký tài khoản chuẩn bảo mật
-  register: async ({ email, password, full_name, phone }) => {
+  register: async ({ email, password, full_name, fullName, phone }) => {
     if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
       throw new Error('Vui lòng nhập đầy đủ email và mật khẩu!');
     }
 
+    const requestedName = full_name ?? fullName;
+    const name = typeof requestedName === 'string' ? requestedName.trim() : '';
+    if (!name || name.length > 100) throw new Error('Nhập họ và tên, tối đa 100 ký tự.');
     const userRef = db.collection('Users');
     const snapshot = await userRef.where('email', '==', email.trim()).get();
 
@@ -27,7 +30,7 @@ const authService = {
     const newUserRef = await userRef.add({
       email: email.trim(),
       password: hashedPassword,
-      full_name: full_name || 'Khách hàng EV',
+      full_name: name,
       phone: phone || '',
       role: 'user', // Mặc định là user thường
       wallet_balance: initialBalance,
@@ -37,7 +40,7 @@ const authService = {
     return {
       id: newUserRef.id,
       email: email.trim(),
-      full_name: full_name || 'Khách hàng EV',
+      full_name: name,
       role: 'user',
       wallet_balance: initialBalance
     };

@@ -37,7 +37,19 @@ router.get('/', async (req, res) => {
   } });
 });
 
+router.patch('/', async (req, res) => {
+  const name = typeof req.body?.full_name === 'string' ? req.body.full_name.trim() : '';
+  if (!name || name.length > 100) {
+    return res.status(400).json({ success: false, message: 'Nhập họ và tên, tối đa 100 ký tự.' });
+  }
+  await db.collection('Users').doc(req.user.userId).update({ full_name: name });
+  return res.json({ success: true, data: { full_name: name } });
+});
+
 router.post('/rfid', async (req, res) => {
+  if (process.env.FIRESTORE_MODE === 'cloud') {
+    return res.status(403).json({ success: false, message: 'Vui lòng đăng ký thẻ tại trạm với nhân viên vận hành.' });
+  }
   const { rfidUid, vehicleName } = req.body || {};
   if (typeof rfidUid !== 'string' || !/^[A-Z0-9-]{4,64}$/i.test(rfidUid.trim()) ||
       (vehicleName !== undefined && (typeof vehicleName !== 'string' || vehicleName.length > 100))) {

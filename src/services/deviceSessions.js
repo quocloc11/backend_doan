@@ -138,6 +138,41 @@ async function validateStart(tx, data, uid) {
   return { card, lock, price, paymentMode };
 }
 
+function captureIsOpen(capture) {
+  return Date.parse(timestamp(capture?.expiresAt)) > Date.now();
+}
+
+async function armRfidCapture(chargerId, adminId) {
+  const ref = chargers().doc(chargerId);
+  return db.runTransaction(async tx => {
+    const charger = (await tx.get(ref)).data();
+    if (!charger?.deviceManaged || charger.monitoringOnly || charger.status === 'faulted' ||
+        charger.activeSessionId || charger.relayClosed !== false || deviceState(charger).offline) {
+      fail(409, 'Chọn trụ RFID đang kết nối, không có phiên mở và relay đã ngắt.');
+    }
+    if (captureIsOpen(charger.rfidCapture) && charger.rfidCapture.adminId !== adminId) {
+      fail(409, 'Trụ đang được quản trị viên khác dùng để đọc thẻ.');
+    }
+    const capture = { adminId, expiresAt: new Date(Date.now() + 60000) };
+    tx.update(ref, { rfidCapture: capture });
+    return capture;
+  });
+}
+
+async function getRfidCapture(chargerId, adminId) {
+  const capture = (await chargers().doc(chargerId).get()).data()?.rfidCapture;
+  if (!captureIsOpen(capture) || capture.adminId !== adminId) return { active: false };
+  return { active: true, uid: capture.uid ?? null, expiresAt: timestamp(capture.expiresAt) };
+}
+
+async function cancelRfidCapture(chargerId, adminId) {
+  const ref = chargers().doc(chargerId);
+  await db.runTransaction(async tx => {
+    const capture = (await tx.get(ref)).data()?.rfidCapture;
+    if (capture?.adminId === adminId) tx.update(ref, { rfidCapture: null });
+  });
+}
+
 async function checkStart(chargerId, uid) {
   return db.runTransaction(async tx => {
     const data = (await tx.get(chargers().doc(chargerId))).data();
@@ -158,6 +193,17 @@ async function startSession(chargerId, token, uid, requestId) {
           data.relayClosed === false && !current.stopRequestedAt && !data.maintenance && !deviceState(data).offline) {
         return { sessionId: data.activeSessionId, allowed: true, pricePerKwh: current.pricePerKwh };
       }
+    }
+    if (requestId && data.lastRfidCaptureRequestId === requestId) return { cardCaptured: true, allowed: false };
+    if (captureIsOpen(data.rfidCapture)) {
+      if (data.activeSessionId || data.relayClosed !== false) fail(409, 'Không thể đọc thẻ khi trụ đang cấp điện.');
+      if (!data.rfidCapture.uid || requestId) {
+        tx.update(ref, {
+          ...(!data.rfidCapture.uid ? { rfidCapture: { ...data.rfidCapture, uid } } : {}),
+          ...(requestId ? { lastRfidCaptureRequestId: requestId } : {}),
+        });
+      }
+      return { cardCaptured: true, allowed: false };
     }
     const { card, lock, price, paymentMode } = await validateStart(tx, data, uid);
 
@@ -376,4 +422,4 @@ async function reportIdleFault(chargerId, token, eventId, reading) {
   });
 }
 
-module.exports = { checkStart, deviceReceipt, heartbeat, startSession, stopSession, requestStop, cancelUnstartedSession, closeInterruptedSession, reportIdleFault, requestWifiSetup, faultReasons };
+module.exports = { checkStart, deviceReceipt, heartbeat, startSession, stopSession, requestStop, cancelUnstartedSession, closeInterruptedSession, reportIdleFault, requestWifiSetup, faultReasons, armRfidCapture, getRfidCapture, cancelRfidCapture };

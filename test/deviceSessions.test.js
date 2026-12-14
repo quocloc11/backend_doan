@@ -533,3 +533,20 @@ test('device pairing expires and is single-use with idempotent delivery to the s
   documents.Chargers.first.enrollment = { ...expired.record, expiresAt: new Date(0) };
   await assert.rejects(redeemEnrollment('first', expired.code, otherKey), { status: 403 });
 });
+
+test('RFID enrollment captures the first tap without opening a charging session', async () => {
+  const { armRfidCapture, getRfidCapture, cancelRfidCapture } = require('../src/services/deviceSessions');
+  await armRfidCapture('first', 'admin');
+  await assert.rejects(armRfidCapture('first', 'another'), { status: 409 });
+  assert.deepEqual(await startSession('first', secret, 'AABBCCDD'), { cardCaptured: true, allowed: false });
+  await startSession('first', secret, '11223344', 'last-test-scan');
+  assert.equal((await getRfidCapture('first', 'admin')).uid, 'AABBCCDD');
+  assert.deepEqual(await getRfidCapture('first', 'another'), { active: false });
+  assert.equal(documents.ChargingSessions, undefined);
+  await cancelRfidCapture('first', 'admin');
+  assert.equal((await getRfidCapture('first', 'admin')).active, false);
+  assert.equal((await startSession('first', secret, '11223344', 'last-test-scan')).cardCaptured, true);
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  assert.ok(sessionId);
+  await assert.rejects(armRfidCapture('first', 'admin'), { status: 409 });
+});

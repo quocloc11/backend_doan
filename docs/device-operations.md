@@ -71,3 +71,9 @@ Firmware cũ giữ đường dẫn và cách vận hành cũ trên trạm chưa 
 - Tổng quan đọc GET /api/admin/energy-report với days=7, 30 hoặc 90, tùy chọn stationId và chargerId. Kết quả tính điện năng phiên đã kết thúc có số đo theo ngày kết thúc tại Việt Nam, từ đầu ngày đầu tiên đến hiện tại.
 - /admin/billing chỉ hiển thị doanh thu thực thu của giao dịch sạc đã xác nhận. Bộ lọc tối thiểu và tối đa được áp dụng cho từng giao dịch trước khi cộng tổng. /admin/transactions hiển thị lịch sử gồm nạp ví và các giao dịch chưa xác nhận.
 - Một bản build Vite phục vụ User ở / và Admin ở /admin. Khi triển khai web tĩnh, cấu hình máy chủ trả index.html cho các đường dẫn giao diện để mở trực tiếp /admin và /admin/stations. Bản Expo vẫn phục vụ người dùng trên Android và iOS, dùng chung backend.
+
+## Trình duyệt dùng API cùng tên miền
+
+Admin và bản Expo web của `build:platform` mặc định gọi `/api` trên cùng tên miền. Vite chuyển tiếp `/api` sang cổng backend 5000 khi chạy dev hoặc preview. Trên môi trường triển khai, reverse proxy HTTPS cần phục vụ thư mục `dist`, chuyển `/api/*` tới backend, và có fallback SPA cho `/admin/*` cùng `/app/*`. Không nhúng localhost vào bản web cho khách truy cập.
+
+Ứng dụng native dùng `EXPO_PUBLIC_API_URL` khi build để chọn điểm vào API công khai. Dùng URL HTTPS cố định cho bản phát hành; mDNS `ev-charge.local` là cấu hình LAN của bản demo. Firmware ESP32 hiện tại dùng HTTP trong mạng thử nghiệm, cần triển khai và kiểm chứng TLS trước khi đưa thiết bị ra mạng ngoài.

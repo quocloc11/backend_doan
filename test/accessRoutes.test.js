@@ -442,3 +442,17 @@ test('Firestore quota errors surface as retryable service outages on public and 
     exhaustStations = false;
   }
 });
+
+test('registration and profile changes preserve real names without allowing role changes', async () => {
+  const registered = await request('/auth/register', { method: 'POST', body: {
+    email: 'new-profile@example.invalid', password: 'test-password-2026', full_name: '  Nguyễn Văn An  ',
+  } });
+  assert.equal(registered.status, 201);
+  assert.equal((await registered.json()).user.full_name, 'Nguyễn Văn An');
+  assert.equal((await request('/me', { method: 'PATCH', body: { full_name: 'Tên mới' } })).status, 401);
+  const updated = await request('/me', { auth: token('u1'), method: 'PATCH', body: {
+    full_name: '  Trần Thị Hương  ', role: 'admin', wallet_balance: 99999999,
+  } });
+  assert.equal(updated.status, 200);
+  assert.deepEqual(writes.at(-1).values, { full_name: 'Trần Thị Hương' });
+});

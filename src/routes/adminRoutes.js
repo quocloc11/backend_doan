@@ -14,7 +14,7 @@ const { getAllStationsAdmin, createStation, updateStation, deleteStation } = req
 router.use(verifyAdmin); // Chặn toàn bộ nếu không phải admin
 
 const { voidReceivable, invoiceConfig } = require('../services/sessionInvoices');
-const { requestStop, cancelUnstartedSession, closeInterruptedSession, requestWifiSetup } = require('../services/deviceSessions');
+const { requestStop, cancelUnstartedSession, closeInterruptedSession, requestWifiSetup, armRfidCapture, getRfidCapture, cancelRfidCapture } = require('../services/deviceSessions');
 const timestamp = require('../models/timestamp');
 
 const { bindRfidForUser } = require('../controllers/rfidController');
@@ -47,6 +47,22 @@ router.get('/alerts', async (req, res) => {
   return res.json({ success: true, data: alerts });
 });
 
+router.route('/rfid/capture/:id')
+  .post(async (req, res) => {
+    if (!validId(req.params.id)) return res.sendStatus(400);
+    const { expiresAt } = await armRfidCapture(req.params.id, req.user.userId);
+    res.status(201).json({ success: true, data: { expiresAt } });
+  })
+  .get(async (req, res) => {
+    if (!validId(req.params.id)) return res.sendStatus(400);
+    res.set('Cache-Control', 'no-store').json({ success: true, data: await getRfidCapture(req.params.id, req.user.userId) });
+  })
+  .delete(async (req, res) => {
+    if (!validId(req.params.id)) return res.sendStatus(400);
+    await cancelRfidCapture(req.params.id, req.user.userId);
+    res.json({ success: true });
+  });
+
 router.get('/rfid', async (req, res) => {
   const snapshot = await db.collection('Rfids').get();
   res.json({ success: true, data: snapshot.docs.map(doc => {
@@ -56,17 +72,21 @@ router.get('/rfid', async (req, res) => {
 });
 
 router.post('/rfid', async (req, res) => {
-  const { email, rfidUid } = req.body || {};
+  const { email, rfidUid, captureChargerId } = req.body || {};
   if (typeof email !== 'string' || email.trim().length > 254 || !email.trim().includes('@') ||
-      typeof rfidUid !== 'string' || !/^(?:[0-9a-f]{2}){2,10}$/i.test(rfidUid.trim())) {
-    return res.status(400).json({ success: false, message: 'Nhập email tài khoản và UID RFID dạng hex từ Serial Monitor.' });
+      (captureChargerId === undefined
+        ? process.env.FIRESTORE_MODE === 'cloud' || typeof rfidUid !== 'string' || !/^(?:[0-9a-f]{2}){2,10}$/i.test(rfidUid.trim())
+        : !validId(captureChargerId))) {
+    return res.status(400).json({ success: false, message: 'Nhập email tài khoản và đọc thẻ tại trụ.' });
   }
   const accounts = await db.collection('Users').where('email', '==', email.trim()).get();
   if (accounts.size !== 1) {
     return res.status(accounts.empty ? 404 : 409).json({ success: false,
       message: accounts.empty ? 'Không tìm thấy tài khoản có email này.' : 'Email trùng trên nhiều tài khoản.' });
   }
-  return bindRfidForUser(res, { userId: accounts.docs[0].id, rfidUid, ownerEmail: email.trim() });
+  return bindRfidForUser(res, {
+    userId: accounts.docs[0].id, rfidUid, ownerEmail: email.trim(), captureChargerId, adminId: req.user.userId,
+  });
 });
 
 router.patch('/rfid/:id', async (req, res) => {

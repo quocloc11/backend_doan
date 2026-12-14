@@ -1,3 +1,4 @@
+const timestamp = require('../models/timestamp');
 const { createHash } = require('node:crypto');
 const admin = require('firebase-admin');
 const { db } = require('../config/firebase');
@@ -152,31 +153,41 @@ exports.bindRfidCard = async (req, res) => {
   return bindRfidForUser(res, { userId, rfidUid });
 };
 
-async function bindRfidForUser(res, { userId, rfidUid, vehicleName, ownerEmail }) {
-  const uid = typeof rfidUid === 'string' ? rfidUid.trim().toUpperCase() : '';
+async function bindRfidForUser(res, { userId, rfidUid, vehicleName, ownerEmail, captureChargerId, adminId }) {
+  const manualUid = typeof rfidUid === 'string' ? rfidUid.trim().toUpperCase() : '';
   if (typeof userId !== 'string' || !userId.trim() || userId.includes('/') ||
       ['.', '..'].includes(userId) || Buffer.byteLength(userId) > 1500 ||
-      !/^[A-Z0-9-]{4,64}$/.test(uid)) {
+      (!captureChargerId && !/^[A-Z0-9-]{4,64}$/.test(manualUid))) {
     return res.status(400).json({ success: false, message: 'Thông tin tài khoản hoặc UID thẻ không hợp lệ.' });
   }
 
   const cards = db.collection('Rfids');
-  const ref = cards.doc(createHash('sha256').update(uid).digest('hex'));
+  const captureRef = captureChargerId ? db.collection('Chargers').doc(captureChargerId) : null;
   const status = await db.runTransaction(async tx => {
     const user = (await tx.get(db.collection('Users').doc(userId))).data();
     if (!user || (ownerEmail && user.email !== ownerEmail)) return 404;
+    let uid = manualUid;
+    if (captureRef) {
+      const capture = (await tx.get(captureRef)).data()?.rfidCapture;
+      if (capture?.adminId !== adminId || !(Date.parse(timestamp(capture.expiresAt)) > Date.now()) ||
+          !/^(?:[0-9a-f]{2}){2,10}$/i.test(capture.uid ?? '')) return 422;
+      uid = capture.uid.toUpperCase();
+    }
+    const ref = cards.doc(createHash('sha256').update(uid).digest('hex'));
     const existing = await tx.get(cards.where('rfid_uid', '==', uid));
     if (!existing.empty || (await tx.get(ref)).exists) return 409;
     tx.set(ref, {
       user_id: userId, rfid_uid: uid, locked: false, created_at: new Date(),
       ...(vehicleName ? { vehicle_name: vehicleName } : {}),
     });
+    if (captureRef) tx.update(captureRef, { rfidCapture: null });
     return 200;
   });
   const messages = {
     200: 'Liên kết thẻ thành công.',
     404: 'Không tìm thấy tài khoản của thẻ.',
     409: 'UID này đã được liên kết.',
+    422: 'Chưa đọc được thẻ hoặc lượt đọc đã hết hạn. Hãy bắt đầu lại.',
   };
   return res.status(status).json({ success: status === 200, message: messages[status] });
 }

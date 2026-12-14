@@ -680,10 +680,14 @@ void loop() {
           finalizeBackendSession(reply.sessionId, 0, "user_stop", 0, NAN, NAN);
         }
       } else {
-        const char* message = reply.status == 403 ? "KIEM TRA LIEN KET THE" :
-          reply.status == 409 ? "TRU HOAC TAI KHOAN BAN" :
-          reply.status == 401 ? "KIEM TRA KHOA THIET BI" : "BACKEND TU CHOI SAC";
-        showNoticeBar(message, ILI9341_RED);
+        if (reply.status == 202) {
+          showNoticeBar("DA DOC THE - XAC NHAN TREN ADMIN", ILI9341_GREEN);
+        } else {
+          const char* message = reply.status == 403 ? "KIEM TRA LIEN KET THE" :
+            reply.status == 409 ? "TRU HOAC TAI KHOAN BAN" :
+            reply.status == 401 ? "KIEM TRA KHOA THIET BI" : "BACKEND TU CHOI SAC";
+          showNoticeBar(message, ILI9341_RED);
+        }
       }
     }
   }

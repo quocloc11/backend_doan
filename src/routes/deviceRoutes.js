@@ -38,7 +38,7 @@ router.post('/chargers/:chargerId/start', async (req, res) => {
   }
   try {
     const data = await startSession(req.params.chargerId, req.deviceToken, uid.trim().toUpperCase(), requestId);
-    return res.status(201).json({ success: true, data });
+    return res.status(data.cardCaptured ? 202 : 201).json({ success: true, data });
   } catch (error) {
     if ([401, 403, 409].includes(error.status)) {
       console.warn('[session-start]', req.params.chargerId, error.status, error.message);
