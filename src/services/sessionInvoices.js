@@ -30,17 +30,21 @@ function authorizedCallback(req, config) {
 
 async function confirmInvoice(req, res) {
   if (!authorizedCallback(req, invoiceConfig())) return res.status(401).json({ success: false });
-  const { code, amount, reference } = req.body || {};
+  const status = await settleInvoice(req.body || {});
+  return res.status(status).json({ success: status === 200 });
+}
+
+async function settleInvoice({ code, amount, reference }) {
   if (typeof code !== 'string' || !/^EV[A-Za-z0-9]{1,24}$/.test(code) ||
       typeof reference !== 'string' || !reference.trim() || reference.length > 150 ||
-      !Number.isSafeInteger(amount) || amount <= 0) return res.status(400).json({ success: false });
+      !Number.isSafeInteger(amount) || amount <= 0) return 400;
 
   const sessionId = code.slice(2);
   const sessionRef = db.collection('ChargingSessions').doc(sessionId);
   const paymentRef = db.collection('Transactions').doc('device-' + sessionId);
   const referenceId = createHash('sha256').update(reference.trim()).digest('hex');
   const receiptRef = db.collection('PaymentReceipts').doc(referenceId);
-  const status = await db.runTransaction(async tx => {
+  return db.runTransaction(async tx => {
     const session = (await tx.get(sessionRef)).data();
     const payment = (await tx.get(paymentRef)).data();
     const receipt = (await tx.get(receiptRef)).data();
@@ -58,7 +62,6 @@ async function confirmInvoice(req, res) {
     });
     return 200;
   });
-  return res.status(status).json({ success: status === 200 });
 }
 
 async function voidReceivable(sessionId, reason, adminId, expectedDueVnd) {
@@ -90,4 +93,4 @@ async function voidReceivable(sessionId, reason, adminId, expectedDueVnd) {
   });
 }
 
-module.exports = { invoiceConfig, paymentView, confirmInvoice, authorizedCallback, voidReceivable };
+module.exports = { invoiceConfig, paymentView, confirmInvoice, settleInvoice, authorizedCallback, voidReceivable };

@@ -456,3 +456,76 @@ test('registration and profile changes preserve real names without allowing role
   assert.equal(updated.status, 200);
   assert.deepEqual(writes.at(-1).values, { full_name: 'Trần Thị Hương' });
 });
+
+test('MoMo IPN verifies signatures and credits a valid top-up only once', async () => {
+  const { createHmac } = require('node:crypto');
+  const settings = {
+    EV_MOMO_MODE: 'test', EV_MOMO_PARTNER_CODE: 'merchant', EV_MOMO_ACCESS_KEY: 'access',
+    EV_MOMO_SECRET_KEY: 'secret', EV_MOMO_IPN_URL: 'https://backend.example.test/ipn',
+    EV_MOMO_REDIRECT_URL: 'https://app.example.test/',
+  };
+  const original = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  const orderId = 'EVMC' + 'a'.repeat(24);
+  const code = 'NAP' + 'B'.repeat(16);
+  records.MomoOrders = { [orderId]: { code, amount: 15000, modeHost: 'test-payment.momo.vn', partnerCode: 'merchant' } };
+  records.Transactions[code] = { transaction_type: 'topup', transfer_content: code, user_id: 'u2', amount: 15000, status: 'pending' };
+  try {
+    const body = { amount: 15000, extraData: '', message: 'Success', orderId, orderInfo: 'Nap vi EV',
+      orderType: 'momo_wallet', partnerCode: 'merchant', payType: 'qr', requestId: orderId,
+      responseTime: 1700000000000, resultCode: 0, transId: 123456 };
+    const data = ['accessKey=access', ...Object.entries(body).map(([key, value]) => `${key}=${value}`)].join('&');
+    const signature = createHmac('sha256', 'secret').update(data).digest('hex');
+    const post = payload => request('/payment/momo/ipn', { method: 'POST', body: payload });
+    assert.equal((await post({ ...body, amount: 20000, signature })).status, 401);
+    const firstWrite = writes.length;
+    assert.equal((await post({ ...body, signature })).status, 204);
+    assert.equal((await post({ ...body, signature })).status, 204);
+    const credits = writes.slice(firstWrite).filter(item => item.name === 'Users');
+    assert.deepEqual(credits.map(item => item.values.wallet_balance), [35000]);
+  } finally {
+    delete records.Transactions[code];
+    delete records.MomoOrders;
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('SePay only settles an MB invoice for the configured receiving account and exact amount', async () => {
+  const settings = {
+    EV_QR_BANK: '970422', EV_QR_ACCOUNT: '1234567890', EV_QR_WEBHOOK_TOKEN: 'legacy-token-for-tests-only-12345',
+    EV_SEPAY_WEBHOOK_API_KEY: 'sepay-key-for-tests',
+  };
+  const original = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  const sessionId = 'BankTest';
+  const paymentCode = 'EV' + sessionId;
+  records.ChargingSessions[sessionId] = { paymentCode, paymentStatus: 'pending', amountDue: 10376 };
+  records.Transactions['device-' + sessionId] = { settled_amount: 0 };
+  const body = { id: 12345, gateway: 'MBBank', accountNumber: '1234567890',
+    transferType: 'in', transferAmount: 10376, content: 'Thanh toan ' + paymentCode };
+  const post = (payload, key = settings.EV_SEPAY_WEBHOOK_API_KEY) => fetch(baseUrl + '/payment/sepay/webhook', {
+    method: 'POST', headers: { Authorization: 'Apikey ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  try {
+    const writeIndex = writes.length;
+    assert.equal((await post(body, 'wrong')).status, 401);
+    assert.equal((await post({ ...body, accountNumber: '9999999999' })).status, 200);
+    assert.equal((await post({ ...body, transferAmount: 1 })).status, 409);
+    assert.equal(writes.length, writeIndex);
+    assert.equal((await post(body)).status, 200);
+    assert.equal((await post(body)).status, 200);
+    const payments = writes.slice(writeIndex).filter(item => item.name === 'Transactions');
+    assert.deepEqual(payments.map(item => item.values.settled_amount), [10376]);
+  } finally {
+    delete records.ChargingSessions[sessionId];
+    delete records.Transactions['device-' + sessionId];
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

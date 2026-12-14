@@ -3,7 +3,7 @@ const { db } = require('../config/firebase');
 const { FieldValue } = require('firebase-admin/firestore');
 
 const paymentController = {
-  // 1. Tạo yêu cầu nạp tiền & sinh mã QR (Hỗ trợ VietQR MB Bank & MoMo cá nhân)
+  // 1. Tạo yêu cầu nạp tiền trong Emulator
   createTopUpUrl: async (req, res) => {
     try {
       const { amount, paymentMethod } = req.body || {};
@@ -29,30 +29,11 @@ const paymentController = {
         created_at: FieldValue.serverTimestamp()
       });
 
-      let qrCodeUrl = '';
-
-      if (paymentMethod === 'momo') {
-        // 🌟 Cấu hình chuẩn VietQR cho MoMo của anh
-        const MOMO_BANK_ID = 'MOMO'; // Hoặc mã BIN của MoMo trong hệ thống VietQR
-        const MOMO_PHONE = '0359771730'; // Số điện thoại MoMo của anh
-        const ACCOUNT_NAME = 'TRAN QUOC LOC';
-
-        // Link VietQR sinh mã động cho MoMo kèm số tiền và nội dung chuyển khoản
-        qrCodeUrl = `https://img.vietqr.io/image/970445-${MOMO_PHONE}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(transferContent)}&accountName=${encodeURIComponent(ACCOUNT_NAME)}`;
-
-      } else {
-        const BANK_ID = 'MB';
-        const ACCOUNT_NO = '0359771730';
-        const ACCOUNT_NAME = 'TRAN QUOC LOC';
-        qrCodeUrl = `https://img.vietqr.io/image/${BANK_ID}-${ACCOUNT_NO}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(transferContent)}&accountName=${encodeURIComponent(ACCOUNT_NAME)}`;
-      }
-
       return res.status(200).json({
         success: true,
-        message: 'Tạo mã QR thành công!',
+        message: 'Đã tạo yêu cầu nạp ví thử nghiệm.',
         transactionId,
         transferContent,
-        qrCodeUrl,
         amount
       });
     } catch (error) {

@@ -10,10 +10,16 @@ const paymentController = require('../controllers/paymentController');
 const rfidController = require('../controllers/rfidController'); // Import controller RFID vừa tạo
 const { verifyAccount, verifyToken } = require('../middlewares/authMiddleware');
 
+const { createMomoCheckout, momoIpn } = require('../services/momoPayments');
+const { sepayWebhook } = require('../services/sepayPayments');
+router.post('/momo/sessions/:sessionId', verifyAccount, createMomoCheckout);
+router.post('/momo/ipn', momoIpn);
+router.post('/sepay/webhook', sepayWebhook);
+
 // === NHÓM API THANH TOÁN & NẠP VÍ ===
 // API tạo link nạp tiền (Cần đăng nhập)
 router.post('/create-topup-url', verifyAccount, (req, res) => process.env.FIRESTORE_MODE === 'cloud'
-  ? createCloudTopup(req, res) : paymentController.createTopUpUrl(req, res));
+  ? (req.body?.paymentMethod === 'momo' ? createMomoCheckout(req, res) : createCloudTopup(req, res)) : paymentController.createTopUpUrl(req, res));
 
 // API nhận Webhook từ cổng thanh toán (Không cần verify token vì do server ngân hàng gọi tới)
 router.post('/webhook', emulatorOnly, paymentController.paymentWebhook);

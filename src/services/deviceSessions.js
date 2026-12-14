@@ -2,6 +2,7 @@ const { billingScaleForStation, billingEnergy } = require('../models/billingEner
 const { createHash, timingSafeEqual } = require('node:crypto');
 const { db } = require('../config/firebase');
 const { sessionReceipt } = require('../models/sessionReceipt');
+const { momoConfig } = require('./momoPayments');
 const { invoiceConfig, paymentView } = require('./sessionInvoices');
 const timestamp = require('../models/timestamp');
 const { deviceState } = require('../models/deviceState');
@@ -127,7 +128,9 @@ async function validateStart(tx, data, uid) {
   const lock = locks().doc(card.user_id);
   const user = (await tx.get(userRef)).data();
   const paymentMode = process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet';
-  if (paymentMode === 'qr' && !invoiceConfig()?.bin) fail(409, 'Cấu hình VietQR chưa hợp lệ. Kiểm tra ngân hàng, số tài khoản và token webhook.');
+  if (paymentMode === 'qr' && !invoiceConfig()?.bin && !momoConfig()) {
+    fail(409, 'Chưa cấu hình VietQR hoặc MoMo cho thanh toán phiên sạc.');
+  }
   if (!user) fail(403, 'Không tìm thấy tài khoản của thẻ.');
   if (paymentMode === 'wallet' && (!Number.isSafeInteger(user.wallet_balance) || user.wallet_balance < 10000)) {
     fail(403, 'Số dư ví phải từ 10.000 VND.');

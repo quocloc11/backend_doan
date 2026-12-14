@@ -19,6 +19,7 @@ const timestamp = require('../models/timestamp');
 
 const { bindRfidForUser } = require('../controllers/rfidController');
 
+const { momoConfig } = require('../services/momoPayments');
 const { topUpConfig } = require('../services/cloudTopups');
 
 router.get('/operating-settings', (req, res) => {
@@ -27,7 +28,9 @@ router.get('/operating-settings', (req, res) => {
     firestoreMode: process.env.FIRESTORE_EMULATOR_HOST ? 'emulator' : 'cloud',
     paymentMode: process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet',
     vietQrConfigured: Boolean(invoiceConfig()?.bin),
-    walletTopUpEnabled: process.env.FIRESTORE_MODE !== 'cloud' || Boolean(topUpConfig()),
+    momoConfigured: Boolean(momoConfig()),
+    walletTopUpEnabled: process.env.FIRESTORE_MODE !== 'cloud' || Boolean(topUpConfig()) ||
+      (Boolean(momoConfig()) && process.env.EV_WALLET_TOPUP_ENABLED === 'true'),
     scaledBillingStationId: process.env.EV_SCALED_BILLING_STATION_ID || null,
   } });
 });

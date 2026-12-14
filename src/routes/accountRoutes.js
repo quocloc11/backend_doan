@@ -7,6 +7,7 @@ const timestamp = require('../models/timestamp');
 const { normalizeTransaction } = require('../models/transactionReport');
 const { bindRfidForUser } = require('../controllers/rfidController');
 
+const { momoConfig } = require('../services/momoPayments');
 const { topUpConfig } = require('../services/cloudTopups');
 
 router.use(verifyAccount);
@@ -28,11 +29,16 @@ router.get('/', async (req, res) => {
     const uid = typeof card.rfid_uid === 'string' ? card.rfid_uid.toUpperCase() : '';
     if (cards.has(uid)) cards.get(uid).locked = card.locked === true;
   }
+  const momoEnabled = Boolean(momoConfig());
+  const bankTopUpEnabled = Boolean(topUpConfig());
+  const momoTopUpEnabled = momoEnabled && process.env.EV_WALLET_TOPUP_ENABLED === 'true';
   res.json({ success: true, data: {
     id: req.user.userId, role: req.user.role, email, full_name, phone,
     wallet_balance: wallet_balance || 0,
-    topUpEnabled: process.env.FIRESTORE_MODE !== 'cloud' || Boolean(topUpConfig()),
-    topUpBankOnly: process.env.FIRESTORE_MODE === 'cloud',
+    topUpEnabled: process.env.FIRESTORE_MODE !== 'cloud' || bankTopUpEnabled || momoTopUpEnabled,
+    topUpBankOnly: process.env.FIRESTORE_MODE === 'cloud' && !momoTopUpEnabled,
+    topUpMomoOnly: process.env.FIRESTORE_MODE === 'cloud' && momoTopUpEnabled && !bankTopUpEnabled,
+    momoEnabled,
     rfid_cards: [...cards.values()],
   } });
 });
