@@ -24,6 +24,12 @@ Trong file `.env` của backend, đặt `EV_LAN_DISCOVERY=1` rồi khởi độn
 
 Laptop và ESP32 cần chung mạng LAN cho phép thiết bị liên lạc với nhau và cho phép mDNS (UDP 5353) cùng HTTP cổng 5000. Thử trước trên mạng riêng hoặc hotspot 2.4 GHz. Nếu mạng của hội trường chặn multicast, dùng hotspot riêng hoặc nhập IP LAN hiện tại qua EV-Setup. Bản demo dùng HTTP trong mạng tin cậy. Khi triển khai thực tế, dùng tên miền HTTPS của backend và firmware xác thực chứng chỉ máy chủ.
 
+## Cài Wi-Fi theo chế độ demo
+
+Bản mẫu `TelemetryConfig.unpaired.example.h` bật `EV_SIMPLE_WIFI_SETUP`. Trong chế độ này, trụ hiện mạng `ESP32_Setup` và mật khẩu `12345678` trên TFT. Mỗi lần chỉ bật chế độ cài đặt của một trụ để tránh trùng tên mạng. Với cấu hình trụ cũ, có thể thêm `#define EV_SIMPLE_WIFI_SETUP 1` vào `TelemetryConfig.h` rồi nạp lại. Cấu hình mặc định dùng mật khẩu ngẫu nhiên khi không bật tùy chọn này. Mật khẩu cố định chỉ dùng cho demo.
+
+Trên điện thoại, kết nối điểm phát và chọn giữ kết nối nếu báo không có Internet. Trang có thể tự mở; nếu chưa mở, vào http://192.168.4.1. Chọn **Configure WiFi**, chọn mạng 2.4 GHz hoặc nhập tên bằng tay, điền mật khẩu và bấm **Save**. ESP32 chưa ghép vẫn yêu cầu mã ghép của Admin. ESP32 đã ghép dùng lại ID và khóa đang lưu khi chỉ đổi Wi-Fi.
+
 ## Đổi Wi-Fi bằng điện thoại
 
 Sau khi nạp firmware có tính năng cấu hình Wi-Fi, trụ ưu tiên dùng mạng và API đã lưu trong bộ nhớ ESP32. Nếu chưa có cấu hình đã lưu, trụ dùng giá trị trong `TelemetryConfig.h` làm mặc định. Có thể để hai giá trị Wi-Fi mặc định là `CHANGE_ME` khi nạp thiết bị mới. Trụ đã ghép dùng ID và khóa đã lưu. Thiết bị cũ vẫn có thể dùng ID và khóa từ file cấu hình riêng.

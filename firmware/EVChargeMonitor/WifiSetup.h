@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <DNSServer.h>
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
@@ -62,6 +63,7 @@ class WifiSetup {
       return;
     }
 
+    dns.processNextRequest();
     server.handleClient();
     if (testing && now - testedAt >= 1000 && WiFi.status() == WL_CONNECTED && WiFi.SSID() == candidate.ssid) {
       if (testingPair && !verifyPairing()) {
@@ -111,6 +113,7 @@ class WifiSetup {
   QueueHandle_t displayQueue;
   Preferences storage;
   WebServer server{IPAddress(192, 168, 4, 1), 80};
+  DNSServer dns;
   Settings current{}, candidate{};
   WifiSetupDisplay portal{};
   unsigned long disconnectedAt = 0, activityAt = 0, testedAt = 0, closeAt = 0;
@@ -187,13 +190,33 @@ class WifiSetup {
     return server.client().localIP() == WiFi.softAPIP();
   }
 
+  static String escapeHtml(String value) {
+    value.replace("&", "&amp;");
+    value.replace("<", "&lt;");
+    value.replace(">", "&gt;");
+    value.replace("\"", "&quot;");
+    value.replace("'", "&#39;");
+    return value;
+  }
+
+  void showHome() {
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "text/html; charset=utf-8",
+      "<!doctype html><html lang=vi><meta charset=utf-8>"
+      "<meta name=viewport content='width=device-width,initial-scale=1'>"
+      "<title>ESP32 Setup</title><body style='font:17px system-ui;padding:24px;color:#123'>"
+      "<h1>ESP32 Setup</h1><p>Kết nối trụ với Wi-Fi của bạn.</p>"
+      "<p><a style='display:inline-block;background:#076653;color:white;padding:12px;border-radius:8px' "
+      "href='/?mode=wifi'>Configure WiFi</a></p>");
+  }
+
   void showPage(int status = 200, bool pairMode = false) {
     server.sendHeader("Cache-Control", "no-store");
     String html = F("<!doctype html><html lang=vi><meta charset=utf-8>"
       "<meta name=viewport content='width=device-width,initial-scale=1'>"
       "<title>Cấu hình trụ sạc</title><style>body{font:16px system-ui;margin:32px auto;"
       "padding:0 20px;max-width:460px;color:#123}label{display:block;margin:16px 0}"
-      "input,button{display:block;box-sizing:border-box;width:100%;padding:12px;"
+      "input,select,button{display:block;box-sizing:border-box;width:100%;padding:12px;"
       "font:inherit;margin-top:6px}button{background:#076653;color:white;border:0;"
       "border-radius:8px}</style>");
     const bool showPair = pairMode || !paired();
@@ -203,8 +226,22 @@ class WifiSetup {
     if (!testing && !closing) {
       html += F("<form method=post action=/save><input type=hidden name=token value='");
       html += formToken;
-      html += F("'><label>Tên Wi-Fi (2.4 GHz)"
-        "<input name=ssid maxlength=32 required></label><label>Mật khẩu Wi-Fi"
+      html += F("'>");
+      const int found = WiFi.scanComplete();
+      if (found > 0) {
+        html += F("<label>Chọn mạng Wi-Fi<select onchange=\"document.getElementById('ssid').value=this.value\">"
+          "<option value=''>Chọn mạng</option>");
+        for (int i = 0; i < found && i < 24; ++i) {
+          const String ssid = WiFi.SSID(i);
+          if (ssid.length()) {
+            const String safe = escapeHtml(ssid);
+            html += String("<option value='") + safe + "'>" + safe + "</option>";
+          }
+        }
+        html += F("</select></label>");
+      }
+      html += F("<label>Tên Wi-Fi (2.4 GHz)<input id=ssid name=ssid maxlength=32 required></label>"
+        "<label>Mật khẩu Wi-Fi"
         "<input name=password type=password maxlength=64></label><label>Địa chỉ backend"
         "<input name=api maxlength=128 placeholder='http://ev-charge.local:5000/api'>"
         "</label><small>Để trống để dùng địa chỉ đã lưu.</small>");
@@ -215,7 +252,7 @@ class WifiSetup {
           "if(p){document.getElementById('pair').value=p;history.replaceState(null,'',location.pathname+location.search);}</script>");
       }
       if (paired() && !showPair) html += F("<p><a href='/?mode=pair'>Ghép thiết bị / thay ESP32</a></p>");
-      html += F("<button>Lưu và kết nối</button></form>");
+      html += F("<button>Save</button></form>");
     }
     server.send(status, "text/html; charset=utf-8", html);
   }
@@ -270,7 +307,7 @@ class WifiSetup {
     activityAt = testedAt = millis();
     testing = true;
     result = "";
-    server.sendHeader("Location", testingPair ? "/?mode=pair" : "/", true);
+    server.sendHeader("Location", testingPair ? "/?mode=pair" : "/?mode=wifi", true);
     server.send(303);
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(false, false);
@@ -280,10 +317,15 @@ class WifiSetup {
   void open() {
     NetworkUse expected = NetworkUse::Idle;
     if (!networkUse.compare_exchange_strong(expected, NetworkUse::Setup)) return;
+#if defined(EV_SIMPLE_WIFI_SETUP) && EV_SIMPLE_WIFI_SETUP
+    strlcpy(portal.ssid, "ESP32_Setup", sizeof(portal.ssid));
+    strlcpy(portal.password, "12345678", sizeof(portal.password));
+#else
     const uint32_t suffix = static_cast<uint32_t>(ESP.getEfuseMac() >> 24) & 0xFFFFFF;
     snprintf(portal.ssid, sizeof(portal.ssid), "EV-Setup-%06lX", static_cast<unsigned long>(suffix));
     snprintf(portal.password, sizeof(portal.password), "%08lX%04lX",
       static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random() & 0xFFFF));
+#endif
     snprintf(formToken, sizeof(formToken), "%08lX%08lX",
       static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
     WiFi.mode(WIFI_AP_STA);
@@ -298,12 +340,21 @@ class WifiSetup {
       server.on("/", HTTP_GET, [this]() {
         if (!fromSetupNetwork()) { server.send(403); return; }
         activityAt = millis();
-        showPage(200, server.arg("mode") == "pair");
+        const String mode = server.arg("mode");
+        if (mode == "pair" || mode == "wifi" || testing || closing) showPage(200, mode == "pair");
+        else showHome();
       });
       server.on("/save", HTTP_POST, [this]() { save(); });
+      server.onNotFound([this]() {
+        if (!fromSetupNetwork()) { server.send(403); return; }
+        server.sendHeader("Location", "http://192.168.4.1/", true);
+        server.send(302);
+      });
       routesRegistered = true;
     }
+    dns.start(53, "*", WiFi.softAPIP());
     server.begin();
+    WiFi.scanNetworks(true);
     portal.active = true;
     activityAt = millis();
     xQueueOverwrite(displayQueue, &portal);
@@ -311,8 +362,9 @@ class WifiSetup {
   }
 
   void close() {
+    dns.stop();
     server.stop();
-    WiFi.softAPdisconnect(true);
+    WiFi.scanDelete();
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     portal = {};
