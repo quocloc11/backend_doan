@@ -32,6 +32,7 @@ class WifiSetup {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     copySettings(current, TELEMETRY_WIFI_SSID, TELEMETRY_WIFI_PASSWORD, TELEMETRY_API_BASE);
+    if (!validApi(current.api)) strlcpy(current.api, "http://ev-charge.local:5000/api", sizeof(current.api));
     strlcpy(current.id, TELEMETRY_CHARGER_ID, sizeof(current.id));
     strlcpy(current.key, TELEMETRY_DEVICE_KEY, sizeof(current.key));
     if (storage.begin("ev_wifi", false)) {
@@ -69,7 +70,7 @@ class WifiSetup {
     const unsigned long now = millis();
     if (testing && now - testedAt >= 1000 && WiFi.status() == WL_CONNECTED && WiFi.SSID() == candidate.ssid) {
       if (testingPair && !verifyPairing()) {
-        result = "Da vao Wi-Fi nhung backend khong xac nhan ghep tru. Kiem tra dia chi API va ma ghep.";
+        result = "Da vao Wi-Fi nhung chua ghep duoc. Kiem tra ma ghep va bao ky thuat vien kiem tra may chu.";
         testing = false;
         reconnect();
         return;
@@ -251,12 +252,10 @@ class WifiSetup {
       }
       html += F("<label>Tên Wi-Fi (2.4 GHz)<input id=ssid name=ssid maxlength=32 required></label>"
         "<label>Mật khẩu Wi-Fi"
-        "<input name=password type=password maxlength=64></label><label>Địa chỉ backend"
-        "<input name=api maxlength=128 placeholder='http://ev-charge.local:5000/api'>"
-        "</label><small>Để trống để dùng địa chỉ đã lưu.</small>");
+        "<input name=password type=password maxlength=64></label>");
       if (showPair) {
         html += F("<label>Mã ghép trụ từ Admin"
-          "<input id=pair name=pair type=password maxlength=185 autocomplete=off required></label>"
+          "<input id=pair name=pair type=password maxlength=314 autocomplete=off required></label>"
           "<script>const p=new URLSearchParams(location.hash.slice(1)).get('pair');"
           "if(p){document.getElementById('pair').value=p;history.replaceState(null,'',location.pathname+location.search);}</script>");
       }
@@ -271,20 +270,27 @@ class WifiSetup {
     if (testing || closing) { showPage(409); return; }
     const String ssid = server.arg("ssid");
     const String password = server.arg("password");
-    String api = server.arg("api");
-    api.trim();
-    if (!api.length()) api = current.api;
-    if (api.endsWith("/")) api.remove(api.length() - 1);
     if (!ssid.length() || ssid.length() > 32 || strlen(ssid.c_str()) != ssid.length() || strlen(password.c_str()) != password.length() ||
-        (password.length() && (password.length() < 8 || password.length() > 64)) || !validApi(api)) {
-      result = "Ten mang, mat khau hoac dia chi API khong hop le. Dung http://may-chu:5000/api.";
-      showPage(400);
+        (password.length() && (password.length() < 8 || password.length() > 64))) {
+      result = "Kiem tra lai ten va mat khau Wi-Fi.";
+      showPage(400, server.hasArg("pair"));
       return;
     }
 
     candidate = current;
     String pair = server.arg("pair");
     pair.trim();
+    String api = current.api;
+    const int apiSeparator = pair.indexOf('|');
+    if (apiSeparator >= 0) {
+      api = pair.substring(apiSeparator + 1);
+      pair.remove(apiSeparator);
+      if (!validApi(api)) {
+        result = "Cau hinh trong ma ghep khong hop le. Lay ma moi tu Admin.";
+        showPage(400, true);
+        return;
+      }
+    }
     testingPair = !paired() || pair.length() > 0;
     if (testingPair) {
       if (sessionStore.getString("activeId", "").length() || sessionStore.getBytesLength("pendingStop")) {
@@ -295,7 +301,7 @@ class WifiSetup {
       const int separator = pair.indexOf(':');
       const String id = pair.substring(0, separator < 0 ? 0 : separator);
       const String code = separator < 0 ? String() : pair.substring(separator + 1);
-      if (!validPair(id, code) || (paired() && code.length() != 48)) {
+      if (!validPair(id, code) || ((paired() || apiSeparator >= 0) && code.length() != 48)) {
         result = "Ma ghep khong hop le. Lay ma moi tu Admin.";
         showPage(400, true);
         return;
@@ -312,7 +318,7 @@ class WifiSetup {
       strlcpy(candidate.id, id.c_str(), sizeof(candidate.id));
       strlcpy(candidate.key, (code.length() == 48 ? generatedKey : code).c_str(), sizeof(candidate.key));
     }
-    copySettings(candidate, ssid.c_str(), password.c_str(), api.c_str());
+    copySettings(candidate, ssid.c_str(), password.c_str(), testingPair ? api.c_str() : current.api);
     activityAt = testedAt = millis();
     testing = true;
     result = "";

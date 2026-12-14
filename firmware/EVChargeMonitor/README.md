@@ -14,15 +14,15 @@ Các giá trị có thể hiển thị 0 hoặc gần 0 khi không có nguồn �
 
 Để nạp cùng một bản firmware lên các ESP32 mới, chép `TelemetryConfig.unpaired.example.h` thành `TelemetryConfig.h`, với hai mục Wi-Fi là `CHANGE_ME`, API mặc định là `http://ev-charge.local:5000/api`, ID trụ để trống, khóa là `CHANGE_ME` và `ENABLE_BACKEND_SESSIONS 1`. Sau khi bật nguồn, ESP32 chưa ghép tự hiện mạng **EV-Setup** và mật khẩu trên TFT.
 
-Trong Admin, chọn **Trạm và trụ sạc → Quản lý trụ → Thêm trụ → Tạo trụ và cấp cấu hình**. Mã ghép dùng một lần và có hạn 10 phút. Trên điện thoại, kết nối điểm phát của ESP32 rồi quét QR để mở trang ghép, hoặc mở **http://192.168.4.1** và dán mã. Nhập Wi-Fi và địa chỉ backend rồi lưu. ESP32 tự tạo khóa riêng; mã ghép không chứa khóa này. Kiểm tra telemetry HTTP 200 để xác nhận board online.
+Trong Admin, chọn **Trạm và trụ sạc → Quản lý trụ → Thêm trụ → Tạo trụ và cấp cấu hình**. Mã ghép dùng một lần và có hạn 10 phút. Trên điện thoại, kết nối điểm phát của ESP32 rồi quét QR để mở trang ghép, hoặc mở **http://192.168.4.1** và dán mã. Nhập tên, mật khẩu Wi-Fi rồi lưu. Mã ghép đã kèm cấu hình máy chủ. ESP32 tự tạo khóa riêng; mã ghép không chứa khóa này. Kiểm tra telemetry HTTP 200 để xác nhận board online.
 
 Để thay board, dừng sạc, xác nhận tải đã ngắt, rồi chọn **Ghép / Thay ESP32** trên đúng hồ sơ trụ. Sau khi board mới đổi mã thành công, khóa board cũ hết hiệu lực. Nếu board đã cấu hình Wi-Fi, mở **Ghép thiết bị / thay ESP32** trên EV-Setup để hiện ô nhập mã. Phiên đang chờ đóng phải được đối soát trước khi ghép lại. Có thể cấp mã mới khi mã trước hết hạn hoặc bị mất.
 
 ## Tìm backend bằng tên trên mạng demo
 
-Trong file `.env` của backend, đặt `EV_LAN_DISCOVERY=1` rồi khởi động lại. Khi cổng là 5000, đặt API của ESP32 thành `http://ev-charge.local:5000/api` trên trang EV-Setup. Firmware mới sẽ hỏi tên này bằng mDNS, nhận IPv4 hiện tại của máy chạy backend và tra lại khi mất kết nối hoặc khi hết thời gian lưu tạm. Nếu trụ từng lưu IP số, đổi URL một lần trên EV-Setup để bật cách tra tên.
+Trong file `.env` của backend, đặt `EV_LAN_DISCOVERY=1` rồi khởi động lại. Với cổng 5000, firmware chung và Admin mặc định cấp cấu hình `http://ev-charge.local:5000/api`. Firmware mới sẽ hỏi tên này bằng mDNS, nhận IPv4 hiện tại của máy chạy backend và tra lại khi mất kết nối hoặc khi hết thời gian lưu tạm. Nếu trụ từng lưu IP số, cấp mã ghép mới để cập nhật cấu hình đã lưu trên đúng hồ sơ trụ.
 
-Laptop và ESP32 cần chung mạng LAN cho phép thiết bị liên lạc với nhau và cho phép mDNS (UDP 5353) cùng HTTP cổng 5000. Thử trước trên mạng riêng hoặc hotspot 2.4 GHz. Nếu mạng của hội trường chặn multicast, dùng hotspot riêng hoặc nhập IP LAN hiện tại qua EV-Setup. Bản demo dùng HTTP trong mạng tin cậy. Khi triển khai thực tế, dùng tên miền HTTPS của backend và firmware xác thực chứng chỉ máy chủ.
+Laptop và ESP32 cần chung mạng LAN cho phép thiết bị liên lạc với nhau và cho phép mDNS (UDP 5353) cùng HTTP cổng 5000. Thử trước trên mạng riêng hoặc hotspot 2.4 GHz. Nếu mạng của hội trường chặn multicast, dùng hotspot riêng hoặc đặt `VITE_DEVICE_API_URL` trong cấu hình Admin, build lại và cấp mã ghép mới. Bản demo dùng HTTP trong mạng tin cậy. Khi triển khai thực tế, dùng tên miền HTTPS của backend và firmware xác thực chứng chỉ máy chủ.
 
 ## Cài Wi-Fi theo chế độ demo
 
@@ -36,9 +36,9 @@ Sau khi nạp firmware có tính năng cấu hình Wi-Fi, trụ ưu tiên dùng 
 
 Khi trụ đang online và đã ngắt relay, vào **Admin → Trạm và trụ sạc → Quản lý trụ → Kết nối Wi-Fi → Bật điểm phát ESP32**. Đợi TFT hiện mạng cài đặt, rồi làm từ bước 2. Admin gửi lệnh qua heartbeat. Thông tin Wi-Fi được nhập trực tiếp trên ESP32.
 
-1. Khi trụ chưa có Wi-Fi hoặc không kết nối được khoảng 25 giây, TFT sẽ hiện **CAU HINH WI-FI**. Để mở thủ công khi đổi địa chỉ backend hoặc muốn thay mạng đang hoạt động, ngắt tải, giữ nút test trên **GPIO16**, nhấn và thả **EN/RESET** rồi thả nút GPIO16 khi TFT hiện màn hình cấu hình.
+1. Khi trụ chưa có Wi-Fi hoặc không kết nối được khoảng 25 giây, TFT sẽ hiện **CAU HINH WI-FI**. Để mở thủ công khi muốn thay mạng đang hoạt động, ngắt tải, giữ nút test trên **GPIO16**, nhấn và thả **EN/RESET** rồi thả nút GPIO16 khi TFT hiện màn hình cấu hình.
 2. Trên điện thoại, vào cài đặt Wi-Fi và kết nối mạng **EV-Setup-…** với mật khẩu đang hiện trên TFT. Nếu điện thoại báo mạng không có Internet, chọn giữ kết nối với mạng đó.
-3. Mở trình duyệt tại **http://192.168.4.1**. Nhập tên và mật khẩu mạng Wi-Fi **2.4 GHz**. Nếu máy chạy backend đổi IP, điền địa chỉ mới ở dạng `http://<IP LAN của máy>:5000/api`. Nếu IP API vẫn như cũ, có thể để trống ô backend.
+3. Mở trình duyệt tại **http://192.168.4.1**. Nhập tên và mật khẩu mạng Wi-Fi **2.4 GHz**. Đổi Wi-Fi giữ nguyên cấu hình máy chủ của trụ. Khi ghép hoặc thay thiết bị, ESP32 lấy cấu hình từ mã ghép.
 4. Bấm **Lưu và kết nối**. ESP32 chỉ lưu cấu hình mới khi vào được mạng. Nếu sai mật khẩu, trang báo lỗi và cho phép thử lại. Sau khi lưu, mạng cài đặt tự tắt. Điện thoại có thể quay lại mạng thường, rồi kiểm tra trụ trên Admin hoặc đối chiếu `HTTP 200` trên Serial.
 
 Khi backend chạy trên laptop, laptop và trụ cần ở mạng mà ESP32 truy cập được cổng 5000. Vào được Wi-Fi chỉ xác nhận kết nối mạng, nên vẫn cần kiểm tra trụ đã gửi dữ liệu lên Admin. Dùng địa chỉ HTTP của mạng thử nghiệm tin cậy.
