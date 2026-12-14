@@ -3,16 +3,28 @@
 ## 1. Backend và tài khoản thử
 
 - Dùng Node.js 22 trở lên. Trong `backend_doan`, chạy `npm ci`.
-- Chạy Firestore Emulator với dự án riêng `demo-ev-charge`. Ví dụ, nếu đã cài Firebase CLI, chạy `firebase emulators:start --only firestore --project demo-ev-charge` trong thư mục đã chạy `firebase init emulators` và chọn Firestore.
-- Trong terminal backend, đặt các biến dưới đây. Thay 8080 nếu emulator chọn cổng khác.
+- Cài Java 21 và Firebase CLI tương thích với Node.js. Mở terminal thứ nhất trong repo Backend, khởi chạy emulator cục bộ với ID thử nghiệm và cấu hình riêng:
 
 ```sh
+npx --yes firebase-tools@15 emulators:start --only firestore --project demo-ev-charge --config firebase.demo.json
+```
+
+- Trong terminal backend thứ hai, đặt các biến thử nghiệm trước khi seed và chạy. Các biến này ưu tiên hơn `.env`. Dùng cổng 5000 khi backend Cloud đã dừng.
+
+```sh
+export FIRESTORE_MODE=emulator
 export FIRESTORE_EMULATOR_HOST=127.0.0.1:8080
 export GCLOUD_PROJECT=demo-ev-charge
+export PORT=5000
+export EV_SESSION_PAYMENT_MODE=wallet
+export EV_WALLET_TOPUP_ENABLED=false
 export JWT_SECRET="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
 npm run seed:accounts
+npm run audit:firestore
 npm start
 ```
+
+Kiểm tra kết quả audit có `mode: "emulator"` và `projectId: "demo-ev-charge"`. Đăng xuất phiên Cloud trên Admin/App rồi đăng nhập bằng tài khoản seed. Tạo trạm, ghép trụ mới và liên kết UID RFID thật bằng Admin. Dùng ESP32 thử nghiệm riêng để tránh thay đổi danh tính thiết bị Cloud. Khi dừng Emulator và khởi động lại bằng lệnh trên, dữ liệu thử bắt đầu trống vì lệnh không dùng tùy chọn nhập/xuất. Dừng backend thử trước khi dừng Emulator.
 
 Seed in thông tin mẫu cho `admin@example.test` và `user@example.test`. User có 50.000 đ và thẻ `DEMO-RFID-01`. Lưu lại mật khẩu trong lần chạy đầu. Khi kiểm tra lại tài khoản đã seed, cung cấp mật khẩu mẫu đúng qua `SEED_ADMIN_PASSWORD` và `SEED_USER_PASSWORD`. Script kiểm tra hash và không ghi đè hồ sơ cũ. Chỉ dùng script với emulator. Để thử trên Firestore thật, cấu hình service account và JWT như triển khai hiện tại, đăng ký tài khoản bằng API, sau đó cấp vai trò Admin từ console tin cậy. Không tải khóa service account lên GitHub.
 
