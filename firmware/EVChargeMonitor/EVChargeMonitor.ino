@@ -148,6 +148,24 @@ void handleStationConfigSerial() {
   String cmd = Serial.readStringUntil('\n');
   cmd.trim();
 
+  if (cmd.startsWith("SET_API:")) {
+    if (isCharging || waitingAuthorization || waitingSettlement) {
+      Serial.println("[api-usb] Cho tru ranh va dong phien truoc khi doi API.");
+      return;
+    }
+    const String value = cmd.substring(8);
+    LocalApiChange change{};
+    if (!localApiChanges || !value.length() || value.length() >= sizeof(change.url)) {
+      Serial.println("[api-usb] Nhap SET_API:http://<IPv4-noi-bo>:5000/api");
+      return;
+    }
+    strlcpy(change.url, value.c_str(), sizeof(change.url));
+    if (xQueueSend(localApiChanges, &change, 0) != pdTRUE) {
+      Serial.println("[api-usb] Dang co yeu cau doi API.");
+    }
+    return;
+  }
+
   if (cmd.startsWith("SET_ID:")) {
     String newId = cmd.substring(7);
     newId.trim();

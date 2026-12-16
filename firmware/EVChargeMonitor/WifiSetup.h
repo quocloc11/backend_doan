@@ -121,6 +121,35 @@ class WifiSetup {
   const char* chargerId() const { return current.id; }
   const char* deviceKey() const { return current.key; }
 
+  bool setLocalApiFromUsb(const char* value) {
+    if (!ready() || !localHttpApi(current.api) || !localHttpApi(value)) {
+      Serial.println("[api-usb] Can Wi-Fi dang ket noi va URL HTTP noi bo co duoi /api.");
+      return false;
+    }
+    NetworkUse expected = NetworkUse::Idle;
+    if (!networkUse.compare_exchange_strong(expected, NetworkUse::Setup)) {
+      Serial.println("[api-usb] Tru dang ban. Thu lai khi tru ranh.");
+      return false;
+    }
+    Settings updated = current;
+    strlcpy(updated.api, value, sizeof(updated.api));
+    JsonDocument reply;
+    const String target = resolveLanApi(updated.api, true);
+    const int status = target.length() ? sendDeviceRequest(target + "/device/chargers/" + updated.id + "/heartbeat",
+      String("Bearer ") + updated.key, "{\"relayClosed\":false,\"supportsWifiSetup\":true}", reply) : -1;
+    const bool reachable = status == 200 && reply["success"] == true;
+    const bool saved = reachable && storage.putBytes("provisioned", &updated, sizeof(updated)) == sizeof(updated);
+    if (saved) {
+      current = updated;
+      Serial.printf("[api-usb] Da kiem tra va luu %s\n", current.api);
+    } else {
+      Serial.printf("[api-usb] %s (HTTP %d), giu dia chi cu.\n",
+        reachable ? "Khong luu duoc cau hinh" : "May chu chua phan hoi hop le", status);
+    }
+    networkUse.store(NetworkUse::Idle);
+    return saved;
+  }
+
  private:
   struct NetworkSettings {
     char ssid[33]{};
