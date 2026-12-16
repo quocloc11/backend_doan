@@ -127,7 +127,7 @@ inline void telemetryWorker(void *) {
       serializeJson(payload, body);
       const int status = sendDeviceRequest(url + "/heartbeat", authorization, body, response);
       Serial.printf("[telemetry] %s HTTP %d\n", wifi.chargerId(), status);
-      refreshAddress = status < 0;
+      refreshAddress = status == HTTPC_ERROR_CONNECTION_REFUSED;
       if (status == 200) {
         lastRelayClosed = sample.relayClosed;
         lastHeartbeatOk = millis();

@@ -15,20 +15,30 @@ inline String resolveLanApi(const String& api, bool refresh = false) {
   static String cachedHost;
   static IPAddress cachedAddress;
   static unsigned long resolvedAt = 0;
+  static unsigned long lastLookupAt = 0;
   const unsigned long now = millis();
-  if (refresh || cachedHost != host || now - resolvedAt >= 20000) cachedAddress = IPAddress();
-  if (!static_cast<uint32_t>(cachedAddress)) {
+  if (cachedHost != host) {
+    cachedHost = host;
+    cachedAddress = IPAddress();
+  }
+  if (refresh || !static_cast<uint32_t>(cachedAddress) || (now - resolvedAt >= 20000 && now - lastLookupAt >= 4000)) {
     if (!started) {
       char deviceName[24];
       snprintf(deviceName, sizeof(deviceName), "ev-esp-%08lX",
         static_cast<unsigned long>(ESP.getEfuseMac() & 0xFFFFFFFF));
       started = MDNS.begin(deviceName);
     }
-    if (!started) return "";
-    cachedAddress = MDNS.queryHost(host.substring(0, host.length() - 6), 1200);
-    if (!static_cast<uint32_t>(cachedAddress)) return "";
-    cachedHost = host;
-    resolvedAt = millis();
+    if (started) {
+      lastLookupAt = millis();
+      const IPAddress address = MDNS.queryHost(host.substring(0, host.length() - 6), 1200);
+      if (static_cast<uint32_t>(address)) {
+        cachedAddress = address;
+        resolvedAt = millis();
+      } else if (refresh || millis() - resolvedAt >= 60000) {
+        cachedAddress = IPAddress();
+      }
+    }
   }
+  if (!static_cast<uint32_t>(cachedAddress)) return "";
   return String("http://") + cachedAddress.toString() + api.substring(hostEnd);
 }

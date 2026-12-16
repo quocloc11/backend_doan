@@ -111,14 +111,17 @@ async function validateStart(tx, data, uid) {
   if (deviceState(data).offline) fail(409, 'Trụ sạc chưa sẵn sàng: heartbeat đã hết hạn.');
   if (data.relayClosed !== false) fail(409, 'Chưa xác nhận relay đã ngắt.');
   if (!['available', 'online'].includes(data.status)) fail(409, 'Trụ sạc chưa sẵn sàng.');
-  const station = (await tx.get(db.collection('Stations').doc(data.stationId))).data();
+  const [stationSnapshot, cards] = await Promise.all([
+    tx.get(db.collection('Stations').doc(data.stationId)),
+    tx.get(db.collection('Rfids').where('rfid_uid', '==', uid)),
+  ]);
+  const station = stationSnapshot.data();
   if (station?.deviceProtocol !== 'v2' || !['active', 'available', 'online'].includes(String(station.status).toLowerCase())) {
     fail(409, 'Trạm sạc chưa sẵn sàng.');
   }
   const price = Number(station.price_per_kwh);
   if (!Number.isSafeInteger(price) || price <= 0) fail(409, 'Trạm chưa có đơn giá hợp lệ.');
 
-  const cards = await tx.get(db.collection('Rfids').where('rfid_uid', '==', uid));
   if (cards.size !== 1) fail(403, 'Thẻ RFID chưa được liên kết hợp lệ.');
   const card = cards.docs[0].data();
   if (card.locked === true) fail(403, 'Thẻ RFID đã bị khóa.');
@@ -128,7 +131,8 @@ async function validateStart(tx, data, uid) {
   }
   const userRef = db.collection('Users').doc(card.user_id);
   const lock = locks().doc(card.user_id);
-  const user = (await tx.get(userRef)).data();
+  const [userSnapshot, lockSnapshot] = await Promise.all([tx.get(userRef), tx.get(lock)]);
+  const user = userSnapshot.data();
   const prepaid = process.env.FIRESTORE_MODE === 'cloud';
   const paymentMode = !prepaid && process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet';
   if (paymentMode === 'qr' && !invoiceConfig()?.bin && !momoConfig()) {
@@ -138,7 +142,7 @@ async function validateStart(tx, data, uid) {
   if (paymentMode === 'wallet' && (!Number.isSafeInteger(user.wallet_balance) || user.wallet_balance < 10000)) {
     fail(prepaid ? 402 : 403, 'Số dư ví phải từ 10.000 VND.');
   }
-  if ((await tx.get(lock)).exists) fail(409, 'Tài khoản đang có phiên sạc khác.');
+  if (lockSnapshot.exists) fail(409, 'Tài khoản đang có phiên sạc khác.');
   const existingInvoices = await tx.get(sessions().where('userId', '==', card.user_id));
   if (existingInvoices.docs.some(doc => doc.data().amountDue > 0)) fail(409, 'Tài khoản còn phiên chưa thanh toán.');
   return { card, lock, price, paymentMode, walletLimitVnd: prepaid ? user.wallet_balance : null, billingScale: billingScaleForStation(data.stationId, station.billingScale) };

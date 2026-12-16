@@ -36,6 +36,7 @@ router.post('/chargers/:chargerId/start', async (req, res) => {
   if (requestId !== undefined && (typeof requestId !== 'string' || !/^[a-z0-9-]{8,64}$/i.test(requestId))) {
     return res.status(400).json({ allowed: false, message: 'Mã yêu cầu phiên không hợp lệ.' });
   }
+  const startedAt = Date.now();
   try {
     const data = await startSession(req.params.chargerId, req.deviceToken, uid.trim().toUpperCase(), requestId, req.body.supportsWalletLimit === true);
     return res.status(data.cardCaptured ? 202 : 201).json({ success: true, data });
@@ -44,6 +45,8 @@ router.post('/chargers/:chargerId/start', async (req, res) => {
       console.warn('[session-start]', req.params.chargerId, error.status, error.message);
     }
     throw error;
+  } finally {
+    console.info("[session-start-duration]", req.params.chargerId, Date.now() - startedAt + "ms");
   }
 });
 

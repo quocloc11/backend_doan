@@ -8,10 +8,11 @@
 #define ENABLE_BACKEND_SESSIONS 0
 #endif
 
-constexpr unsigned long RFID_AUTH_TIMEOUT_MS = 6000;
+constexpr unsigned long RFID_AUTH_TIMEOUT_MS = 8000;
 constexpr int RFID_WIFI_UNAVAILABLE = -100;
 constexpr int RFID_BACKEND_UNREACHABLE = -101;
 constexpr int RFID_LAN_NAME_UNRESOLVED = -102;
+constexpr int RFID_BACKEND_READ_TIMEOUT = -103;
 struct StartJob { char uid[64]; char requestId[17]; unsigned long queuedAt; uint8_t attempts; };
 struct StartReply { char sessionId[64]; int status; float energyLimitKwh; };
 struct StopJob { char sessionId[64]; float energyKwh; float voltage; float current; unsigned long elapsedSec; char reason[24]; };
@@ -34,7 +35,7 @@ static QueueHandle_t startJobs, startReplies, stopJobs, stopReplies, remoteStops
 static Preferences sessionStore;
 
 inline int sendDeviceRequest(const String& url, const String& authorization,
-    const String& body, JsonDocument& reply) {
+    const String& body, JsonDocument& reply, uint16_t readTimeoutMs = 1500) {
   WiFiClient localClient;
   WiFiClientSecure secureClient;
   WiFiClient* client = &localClient;
@@ -57,7 +58,7 @@ inline int sendDeviceRequest(const String& url, const String& authorization,
   }
   HTTPClient http;
   http.setConnectTimeout(1500);
-  http.setTimeout(1500);
+  http.setTimeout(readTimeoutMs);
   if (!http.begin(*client, url)) return -1;
   http.addHeader("Content-Type", "application/json");
   if (authorization.length()) http.addHeader("Authorization", authorization);
@@ -173,7 +174,7 @@ inline void processSessionRequests(const String& base, const String& auth) {
   request["supportsWalletLimit"] = true;
   String body;
   serializeJson(request, body);
-  const int status = sendDeviceRequest(base + "/start", auth, body, response);
+  const int status = sendDeviceRequest(base + "/start", auth, body, response, 4000);
   const char* sessionId = response["data"]["sessionId"] | "";
   StartReply result{};
   result.status = status;
@@ -182,11 +183,12 @@ inline void processSessionRequests(const String& base, const String& auth) {
     result.energyLimitKwh = response["data"]["energyLimitKwh"] | 0.0f;
   } else if (status < 0 || status >= 500 || status == 201) {
     // Retry with the same ID to recover an authorization whose response was lost.
-    if (++start.attempts < 3 && millis() - start.queuedAt < RFID_AUTH_TIMEOUT_MS) {
+    if (++start.attempts < 2 && millis() - start.queuedAt < RFID_AUTH_TIMEOUT_MS) {
       xQueueOverwrite(startJobs, &start);
       return;
     }
-    if (status < 0) result.status = RFID_BACKEND_UNREACHABLE;
+    if (status == HTTPC_ERROR_READ_TIMEOUT) result.status = RFID_BACKEND_READ_TIMEOUT;
+    else if (status < 0) result.status = RFID_BACKEND_UNREACHABLE;
   }
   const char* message = response["message"] | "";
   Serial.printf("[session-start] HTTP %d%s%.180s\n", status, message[0] ? " - " : "", message);
