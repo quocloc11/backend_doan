@@ -51,7 +51,8 @@ enum StopReason {
   STOP_OVERLOAD = 2,
   STOP_REMOTE = 3,
   STOP_SENSOR_FAULT,
-  STOP_LOCAL_SWITCH
+  STOP_LOCAL_SWITCH,
+  STOP_WALLET_LIMIT
 };
 
 // --- ĐỐI TƯỢNG PHẦN CỨNG & LƯU TRỮ NVS ---
@@ -77,6 +78,7 @@ unsigned long lastDisplayMs = 0;
 unsigned long lastScanMs = 0;
 unsigned long noLoadStartMs = 0;
 float totalEnergyMWh = 0.0;
+float walletEnergyLimitMWh = 0.0;
 
 // SW1 is also the Wi-Fi setup input when held during boot.
 bool ignoreSwitchUntilRelease = false;
@@ -431,7 +433,7 @@ void drawReceiptScreen(const Receipt& receipt) {
   }
 }
 
-void beginLocalCharge(const String& userId) {
+void beginLocalCharge(const String& userId, float energyLimitKwh) {
   const unsigned long now = millis();
   displayedReceipt.valid = false;
   if (ENABLE_BACKEND_SESSIONS && receiptQueries) xQueueReset(receiptQueries);
@@ -442,6 +444,7 @@ void beginLocalCharge(const String& userId) {
     lastDisplayMs = now;
     noLoadStartMs = 0;
     totalEnergyMWh = 0.0;
+    walletEnergyLimitMWh = energyLimitKwh * 1000000.0f;
     lastMeterVoltage = lastMeterCurrent = NAN;
 
     analogWrite(LOAD_PWM_PIN, 255);
@@ -464,7 +467,8 @@ void stopChargingSession(StopReason reason) {
   if (ENABLE_BACKEND_SESSIONS && sessionId.length()) {
     const char* stopReason = reason == STOP_OVERLOAD ? "overcurrent"
       : reason == STOP_SENSOR_FAULT ? "meter_fault"
-      : reason == STOP_REMOTE ? "admin_remote" : "user_stop";
+      : reason == STOP_REMOTE ? "admin_remote"
+      : reason == STOP_WALLET_LIMIT ? "wallet_limit" : "user_stop";
     finalizeBackendSession(sessionId, totalEnergyMWh / 1000000.0f, stopReason, totalSec, lastMeterVoltage, lastMeterCurrent);
     sessionId = "";
   }
@@ -642,6 +646,11 @@ void loop() {
     lastMeterVoltage = busV;
     lastMeterCurrent = currentMa / 1000.0f;
     if (powerMw > 0.0) totalEnergyMWh += powerMw * dtHours;
+    if (walletEnergyLimitMWh > 0 && totalEnergyMWh >= walletEnergyLimitMWh) {
+      Serial.println("[wallet] Dat gioi han so du");
+      stopChargingSession(STOP_WALLET_LIMIT);
+      return;
+    }
 
     if (now - chargeStartMs >= STARTUP_GRACE_MS) {
       if (currentMa < NO_LOAD_THRESHOLD_MA) {
@@ -713,7 +722,7 @@ void loop() {
         if (!localStopLatched && millis() - requestStartedMs <= 15000 && inaOk && !localProtectionLatched && !isCharging &&
             sessionStore.putString("activeId", reply.sessionId) == strlen(reply.sessionId)) {
           sessionId = reply.sessionId;
-          beginLocalCharge(requestedUser);
+          beginLocalCharge(requestedUser, reply.energyLimitKwh);
         } else {
           // A late authorization must not energize the relay.
           finalizeBackendSession(reply.sessionId, 0, "user_stop", 0, NAN, NAN);
@@ -722,7 +731,8 @@ void loop() {
         if (reply.status == 202) {
           showNoticeBar("DA DOC THE - XAC NHAN TREN ADMIN", ILI9341_GREEN);
         } else {
-          const char* message = reply.status == 403 ? "KIEM TRA LIEN KET THE" :
+          const char* message = reply.status == 402 ? "NAP VI TOI THIEU 10.000 D" :
+            reply.status == 403 ? "KIEM TRA LIEN KET THE" :
             reply.status == 409 ? "TRU HOAC TAI KHOAN BAN" :
             reply.status == 401 ? "KIEM TRA KHOA THIET BI" : "BACKEND TU CHOI SAC";
           showNoticeBar(message, ILI9341_RED);
@@ -778,7 +788,7 @@ void loop() {
       showNoticeBar("KHOA BAO VE - KIEM TRA", ILI9341_RED);
     } else if (!ENABLE_BACKEND_SESSIONS) {
       NetworkUse expected = NetworkUse::Idle;
-      if (networkUse.compare_exchange_strong(expected, NetworkUse::Charging)) beginLocalCharge(userId);
+      if (networkUse.compare_exchange_strong(expected, NetworkUse::Charging)) beginLocalCharge(userId, 0.0f);
     } else if (waitingSettlement) {
       showNoticeBar("DANG CHO DONG PHIEN CU", ILI9341_ORANGE);
     } else if (!waitingAuthorization && startJobs) {

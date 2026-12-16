@@ -35,6 +35,7 @@ router.get('/', async (req, res) => {
   res.json({ success: true, data: {
     id: req.user.userId, role: req.user.role, email, full_name, phone,
     wallet_balance: wallet_balance || 0,
+    minimumChargingBalanceVnd: 10000,
     topUpEnabled: process.env.FIRESTORE_MODE !== 'cloud' || bankTopUpEnabled || momoTopUpEnabled,
     topUpBankOnly: process.env.FIRESTORE_MODE === 'cloud' && !momoTopUpEnabled,
     topUpMomoOnly: process.env.FIRESTORE_MODE === 'cloud' && momoTopUpEnabled && !bankTopUpEnabled,

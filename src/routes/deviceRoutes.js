@@ -37,7 +37,7 @@ router.post('/chargers/:chargerId/start', async (req, res) => {
     return res.status(400).json({ allowed: false, message: 'Mã yêu cầu phiên không hợp lệ.' });
   }
   try {
-    const data = await startSession(req.params.chargerId, req.deviceToken, uid.trim().toUpperCase(), requestId);
+    const data = await startSession(req.params.chargerId, req.deviceToken, uid.trim().toUpperCase(), requestId, req.body.supportsWalletLimit === true);
     return res.status(data.cardCaptured ? 202 : 201).json({ success: true, data });
   } catch (error) {
     if ([401, 403, 409].includes(error.status)) {
@@ -52,7 +52,7 @@ router.post('/chargers/:chargerId/sessions/:sessionId/stop', async (req, res) =>
   const reading = req.body || {};
   if (!validId(sessionId) || Buffer.byteLength(sessionId) > 120 || (reading.relayClosed !== false || !validSensors(reading)) ||
       typeof reading.energyKwh !== 'number' || !Number.isFinite(reading.energyKwh) || reading.energyKwh < 0 ||
-      (!faultReasons.has(reading.reason) && !['user_stop', 'admin_remote'].includes(reading.reason))) {
+      (!faultReasons.has(reading.reason) && !['user_stop', 'admin_remote', 'wallet_limit'].includes(reading.reason))) {
     return res.status(400).json({ message: 'Cần xác nhận relay đã ngắt, kWh và lý do dừng hợp lệ.' });
   }
   res.json({ success: true, data: await stopSession(chargerId, req.deviceToken, sessionId, reading) });

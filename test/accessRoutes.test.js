@@ -321,6 +321,7 @@ test('device HTTP heartbeat requires its own credentials and v2 rejects legacy b
   assert.equal((await request('/admin/sessions/s1/overload-test', { method: 'POST' })).status, 401);
   assert.equal((await request('/admin/sessions/s1/overload-test', { method: 'POST', auth: token('u1') })).status, 403);
   assert.equal((await request('/admin/sessions/s1/void-receivable', { method: 'POST', auth: token('u1'), body: { reason: 'demo', expectedDueVnd: 1 } })).status, 403);
+  assert.equal((await request('/admin/sessions/s1/void-receivable', { method: 'POST', auth: token('admin'), body: { reason: 'demo', expectedDueVnd: 1 } })).status, 404);
 });
 
 test('energy and charger administration routes enforce roles and validate filters', async () => {
@@ -527,5 +528,39 @@ test('SePay only settles an MB invoice for the configured receiving account and 
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+
+test('admin can create a station from an address without entering coordinates', async () => {
+  const fetchApi = globalThis.fetch;
+  const address = '12 Nguyễn Văn Bảo, Gò Vấp, TP. Hồ Chí Minh';
+  const geocoder = mock.method(globalThis, 'fetch', (url, options) => {
+    if (String(url).startsWith(baseUrl)) return fetchApi(url, options);
+    assert.equal(url.searchParams.get('q'), address);
+    return Promise.resolve(Response.json([{ lat: '10.8271', lon: '106.6851' }]));
+  });
+  try {
+    const created = await request('/admin/stations', { method: 'POST', auth: token('admin'), body: { name: 'Trạm thử địa chỉ', location: address } });
+    assert.equal(created.status, 201);
+    assert.equal(writes.at(-1).values.latitude, 10.8271);
+    assert.equal(writes.at(-1).values.longitude, 106.6851);
+  } finally {
+    geocoder.mock.restore();
+  }
+});
+
+test('cloud admin links a card at the USB counter without a charger capture', async () => {
+  const previous = process.env.FIRESTORE_MODE;
+  process.env.FIRESTORE_MODE = 'cloud';
+  const body = { email: 'other@example.invalid', rfidUid: 'AABB2244', reader: 'usb' };
+  try {
+    assert.equal((await request('/admin/rfid', { method: 'POST', auth: token('u1'), body })).status, 403);
+    assert.equal((await request('/admin/rfid', { method: 'POST', auth: token('admin'), body })).status, 200);
+    assert.equal(writes.at(-1).values.rfid_uid, 'AABB2244');
+    assert.equal(writes.at(-1).values.linked_by, 'admin');
+    assert.equal(writes.at(-1).values.user_id, 'u2');
+  } finally {
+    if (previous === undefined) delete process.env.FIRESTORE_MODE;
+    else process.env.FIRESTORE_MODE = previous;
   }
 });

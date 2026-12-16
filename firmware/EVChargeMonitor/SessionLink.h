@@ -7,7 +7,7 @@
 #endif
 
 struct StartJob { char uid[64]; char requestId[17]; };
-struct StartReply { char sessionId[64]; int status; };
+struct StartReply { char sessionId[64]; int status; float energyLimitKwh; };
 struct StopJob { char sessionId[64]; float energyKwh; float voltage; float current; unsigned long elapsedSec; char reason[24]; };
 constexpr size_t MAX_DEVICE_QR_SIZE = 57;
 constexpr size_t MAX_DEVICE_QR_BYTES = (MAX_DEVICE_QR_SIZE * MAX_DEVICE_QR_SIZE + 7) / 8;
@@ -144,6 +144,7 @@ inline void processSessionRequests(const String& base, const String& auth) {
   JsonDocument request, response;
   request["rfidUid"] = start.uid;
   request["requestId"] = start.requestId;
+  request["supportsWalletLimit"] = true;
   String body;
   serializeJson(request, body);
   const int status = sendDeviceRequest(base + "/start", auth, body, response);
@@ -152,6 +153,7 @@ inline void processSessionRequests(const String& base, const String& auth) {
   result.status = status;
   if (status == 201 && response["data"]["allowed"] == true && strlen(sessionId) < sizeof(result.sessionId)) {
     strlcpy(result.sessionId, sessionId, sizeof(result.sessionId));
+    result.energyLimitKwh = response["data"]["energyLimitKwh"] | 0.0f;
   } else if (status < 0 || status >= 500 || status == 201) {
     // Repeat the same request. The main loop can reject late authorization.
     xQueueOverwrite(startJobs, &start);

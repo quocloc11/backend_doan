@@ -75,13 +75,15 @@ async function heartbeat(chargerId, token, reading) {
     }
     const status = data.status === 'faulted' || unexpectedRelay ? 'faulted' : data.maintenance ? 'maintenance'
       : sessionId ? relayClosed ? 'charging' : 'reserved' : relayClosed ? 'faulted' : 'available';
+    const budgetReached = session?.walletLimitVnd != null && Number.isFinite(energyKwh) &&
+      billingEnergy(session, energyKwh) * session.pricePerKwh >= session.walletLimitVnd;
     if (session && relayClosed && ['active', 'charging'].includes(session.status)) {
       const measurements = { voltage, simulatedVoltage, current, powerW, energyKwh, elapsedSec };
       tx.update(sessionRef, { ...measurements, updatedAt: now,
         ...(session.status === 'active' ? { status: 'charging', startedAt: now } : {}) });
     }
     persistChargerHeartbeat(tx, ref, data, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, status, ...wifiChanges }, now);
-    return { sessionId, stopRequested: Boolean(session?.stopRequestedAt) || status === 'faulted' || (relayClosed && !sessionId), ...wifiCommand };
+    return { sessionId, stopRequested: Boolean(session?.stopRequestedAt) || budgetReached || status === 'faulted' || (relayClosed && !sessionId), ...wifiCommand };
   });
 }
 
@@ -127,18 +129,19 @@ async function validateStart(tx, data, uid) {
   const userRef = db.collection('Users').doc(card.user_id);
   const lock = locks().doc(card.user_id);
   const user = (await tx.get(userRef)).data();
-  const paymentMode = process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet';
+  const prepaid = process.env.FIRESTORE_MODE === 'cloud';
+  const paymentMode = !prepaid && process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet';
   if (paymentMode === 'qr' && !invoiceConfig()?.bin && !momoConfig()) {
     fail(409, 'Chưa cấu hình VietQR hoặc MoMo cho thanh toán phiên sạc.');
   }
   if (!user) fail(403, 'Không tìm thấy tài khoản của thẻ.');
   if (paymentMode === 'wallet' && (!Number.isSafeInteger(user.wallet_balance) || user.wallet_balance < 10000)) {
-    fail(403, 'Số dư ví phải từ 10.000 VND.');
+    fail(prepaid ? 402 : 403, 'Số dư ví phải từ 10.000 VND.');
   }
   if ((await tx.get(lock)).exists) fail(409, 'Tài khoản đang có phiên sạc khác.');
   const existingInvoices = await tx.get(sessions().where('userId', '==', card.user_id));
   if (existingInvoices.docs.some(doc => doc.data().amountDue > 0)) fail(409, 'Tài khoản còn phiên chưa thanh toán.');
-  return { card, lock, price, paymentMode, billingScale: billingScaleForStation(data.stationId, station.billingScale) };
+  return { card, lock, price, paymentMode, walletLimitVnd: prepaid ? user.wallet_balance : null, billingScale: billingScaleForStation(data.stationId, station.billingScale) };
 }
 
 function captureIsOpen(capture) {
@@ -186,7 +189,13 @@ async function checkStart(chargerId, uid) {
   }, { readOnly: true });
 }
 
-async function startSession(chargerId, token, uid, requestId) {
+function startResponse(sessionId, session) {
+  const { pricePerKwh, walletLimitVnd, billingScale = 1 } = session;
+  return { sessionId, allowed: true, pricePerKwh,
+    ...(walletLimitVnd != null ? { walletLimitVnd, energyLimitKwh: walletLimitVnd / pricePerKwh / billingScale } : {}) };
+}
+
+async function startSession(chargerId, token, uid, requestId, supportsWalletLimit) {
   const session = sessions().doc();
   return db.runTransaction(async tx => {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
@@ -194,7 +203,8 @@ async function startSession(chargerId, token, uid, requestId) {
       const current = (await tx.get(sessions().doc(data.activeSessionId))).data();
       if (current?.requestId === requestId && current.rfidUid === uid && current.status === 'active' &&
           data.relayClosed === false && !current.stopRequestedAt && !data.maintenance && !deviceState(data).offline) {
-        return { sessionId: data.activeSessionId, allowed: true, pricePerKwh: current.pricePerKwh };
+        if (current.walletLimitVnd != null && !supportsWalletLimit) fail(409, 'Cần cập nhật firmware để giới hạn theo số dư ví.');
+        return startResponse(data.activeSessionId, current);
       }
     }
     if (requestId && data.lastRfidCaptureRequestId === requestId) return { cardCaptured: true, allowed: false };
@@ -208,16 +218,19 @@ async function startSession(chargerId, token, uid, requestId) {
       }
       return { cardCaptured: true, allowed: false };
     }
-    const { card, lock, price, paymentMode, billingScale } = await validateStart(tx, data, uid);
+    const { card, lock, price, paymentMode, billingScale, walletLimitVnd } = await validateStart(tx, data, uid);
+    if (walletLimitVnd != null && !supportsWalletLimit) fail(409, 'Cần cập nhật firmware để giới hạn theo số dư ví.');
 
     const now = new Date();
     tx.create(lock, { sessionId: session.id });
-    tx.create(session, {
+    const reservation = {
       stationId: data.stationId, chargerId, userId: card.user_id, rfidUid: uid,
       ...(requestId ? { requestId } : {}), status: 'active', pricePerKwh: price, paymentMode, ...(billingScale !== 1 ? { billingScale } : {}), authorizedAt: now, updatedAt: now,
-    });
+      ...(walletLimitVnd != null ? { walletLimitVnd } : {}),
+    };
+    tx.create(session, reservation);
     tx.update(ref, { activeSessionId: session.id, status: 'reserved', updatedAt: now });
-    return { sessionId: session.id, allowed: true, pricePerKwh: price };
+    return startResponse(session.id, reservation);
   });
 }
 
@@ -254,9 +267,11 @@ async function stopSession(chargerId, token, sessionId, reading) {
     const lock = locks().doc(session.userId);
     const lockData = (await tx.get(lock)).data();
     const billedEnergyKwh = billingEnergy(session, reading.energyKwh);
-    const cost = Math.round(billedEnergyKwh * session.pricePerKwh);
-    if (!Number.isSafeInteger(cost) || cost < 0) fail(400, 'Điện năng hoặc đơn giá không hợp lệ.');
+    const measuredCost = Math.round(billedEnergyKwh * session.pricePerKwh);
+    if (!Number.isSafeInteger(measuredCost) || measuredCost < 0) fail(400, 'Điện năng hoặc đơn giá không hợp lệ.');
     const balance = user?.wallet_balance;
+    const walletAvailable = Number.isSafeInteger(balance) && balance >= 0 ? balance : 0;
+    const cost = session.walletLimitVnd != null ? Math.min(measuredCost, session.walletLimitVnd, walletAvailable) : measuredCost;
     const qrEnabled = Boolean(invoiceConfig());
     const directQr = session.paymentMode === 'qr';
     const settledAmount = !directQr && Number.isSafeInteger(balance) && balance >= 0 ? Math.min(balance, cost) : 0;
@@ -286,7 +301,7 @@ async function stopSession(chargerId, token, sessionId, reading) {
       settlement_status: confirmed ? 'confirmed' : 'unconfirmed', date: now,
       collections: settledAmount > 0 ? { wallet: { amount: settledAmount, date: now } } : {},
     });
-    const closed = { status, reason, energyKwh: reading.energyKwh, elapsedSec, cost, amountDue,
+    const closed = { status, reason, ...(cost < measuredCost ? { measuredCost } : {}), energyKwh: reading.energyKwh, elapsedSec, cost, amountDue,
       paymentStatus, paymentCode, chargedAmount: settledAmount, endedAt: now, updatedAt: now,
       ...(paymentStatus === 'paid' ? { paidAt: now } : {}) };
     tx.update(sessionRef, closed);
@@ -392,9 +407,31 @@ async function closeInterruptedSession(sessionId, adminId, reason) {
     }
     const lockRef = locks().doc(session.userId);
     const lock = (await tx.get(lockRef)).data();
+    let cost = 0;
+    let measuredCost;
+    if (session.walletLimitVnd != null) {
+      const userRef = db.collection('Users').doc(session.userId);
+      const user = (await tx.get(userRef)).data();
+      measuredCost = Math.round(billingEnergy(session) * session.pricePerKwh);
+      if (!Number.isSafeInteger(measuredCost) || measuredCost < 0 ||
+          !Number.isSafeInteger(user?.wallet_balance) || user.wallet_balance < 0) {
+        fail(409, 'Cần số đo hợp lệ đã nhận từ trụ và số dư ví hợp lệ để đối soát phiên.');
+      }
+      cost = Math.min(measuredCost, session.walletLimitVnd, user.wallet_balance);
+      if (cost) tx.update(userRef, { wallet_balance: user.wallet_balance - cost });
+      tx.create(db.collection('Transactions').doc('device-' + sessionId), {
+        transaction_type: 'charging', status: 'completed', session_id: sessionId,
+        station_id: session.stationId, charger_id: session.chargerId, user_id: session.userId,
+        energy_kwh: session.energyKwh, cost, settled_amount: cost,
+        settlement_status: 'confirmed', date: now,
+        collections: cost ? { wallet: { amount: cost, date: now } } : {},
+      });
+    }
     tx.update(ref, {
       status: 'interrupted', reason: 'admin_interrupted_close', closedBy: adminId, closeReason: reason,
-      endedAt: now, updatedAt: now, cost: 0, amountDue: 0, chargedAmount: 0, paymentStatus: 'paid',
+      endedAt: now, updatedAt: now, cost, amountDue: 0, chargedAmount: cost, paymentStatus: 'paid',
+      ...(cost > 0 ? { paidAt: now } : {}),
+      ...(measuredCost > cost ? { measuredCost } : {}),
     });
     tx.update(chargerRef, { activeSessionId: null, updatedAt: now,
       status: charger.status === 'faulted' ? 'faulted' : charger.maintenance ? 'maintenance' : 'available' });

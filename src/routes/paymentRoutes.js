@@ -12,7 +12,6 @@ const { verifyAccount, verifyToken } = require('../middlewares/authMiddleware');
 
 const { createMomoCheckout, momoIpn } = require('../services/momoPayments');
 const { sepayWebhook } = require('../services/sepayPayments');
-router.post('/momo/sessions/:sessionId', verifyAccount, createMomoCheckout);
 router.post('/momo/ipn', momoIpn);
 router.post('/sepay/webhook', sepayWebhook);
 

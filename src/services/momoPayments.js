@@ -2,7 +2,6 @@ const { createHmac, randomBytes, timingSafeEqual } = require('node:crypto');
 const { db } = require('../config/firebase');
 const { settleInvoice } = require('./sessionInvoices');
 const { settleTopup } = require('./cloudTopups');
-const { validId } = require('../routes/sessionData');
 
 function momoConfig() {
   const { EV_MOMO_MODE: mode, EV_MOMO_PARTNER_CODE: partnerCode, EV_MOMO_ACCESS_KEY: accessKey,
@@ -28,29 +27,17 @@ const ipnFields = 'accessKey amount extraData message orderId orderInfo orderTyp
 async function createMomoCheckout(req, res) {
   const config = momoConfig();
   if (!config) return res.status(503).json({ success: false, message: 'MoMo chưa được cấu hình.' });
-  const { sessionId } = req.params;
-  let code;
-  let amount;
-  if (sessionId) {
-    if (!validId(sessionId)) return res.sendStatus(404);
-    const session = (await db.collection('ChargingSessions').doc(sessionId).get()).data();
-    if (!session || session.userId !== req.user.userId) return res.sendStatus(404);
-    if (!['pending', 'due'].includes(session.paymentStatus) || session.paymentCode !== 'EV' + sessionId) return res.sendStatus(409);
-    code = session.paymentCode;
-    amount = session.amountDue;
-  } else {
-    if (process.env.EV_WALLET_TOPUP_ENABLED !== 'true') return res.sendStatus(503);
-    code = 'NAP' + randomBytes(8).toString('hex').toUpperCase();
-    amount = req.body?.amount;
-  }
-  if (!Number.isSafeInteger(amount) || amount < (sessionId ? 1000 : 10000) || amount > 50000000) {
+  if (process.env.EV_WALLET_TOPUP_ENABLED !== 'true') return res.sendStatus(503);
+  const code = 'NAP' + randomBytes(8).toString('hex').toUpperCase();
+  const amount = req.body?.amount;
+  if (!Number.isSafeInteger(amount) || amount < 10000 || amount > 50000000) {
     return res.status(400).json({ success: false, message: 'Số tiền nằm ngoài phạm vi thanh toán MoMo.' });
   }
 
   const orderId = 'EVMC' + randomBytes(12).toString('hex');
   const payload = {
     partnerCode: config.partnerCode, requestId: orderId, orderId, amount,
-    orderInfo: sessionId ? 'Thanh toan phien sac' : 'Nap vi EV',
+    orderInfo: 'Nap vi EV',
     redirectUrl: config.redirectUrl, ipnUrl: config.ipnUrl, requestType: 'captureWallet',
     extraData: '', autoCapture: true, lang: 'vi',
   };
@@ -58,7 +45,7 @@ async function createMomoCheckout(req, res) {
   batch.create(db.collection('MomoOrders').doc(orderId), {
     code, amount, modeHost: config.host, partnerCode: config.partnerCode, createdAt: new Date(),
   });
-  if (!sessionId) batch.create(db.collection('Transactions').doc(code), {
+  batch.create(db.collection('Transactions').doc(code), {
     transaction_id: code, transaction_type: 'topup', user_id: req.user.userId, amount,
     transfer_content: code, payment_method: 'momo', status: 'pending', created_at: new Date(),
   });

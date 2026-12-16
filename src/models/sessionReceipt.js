@@ -12,6 +12,8 @@ function sessionReceipt(id, session) {
   return {
     sessionId: id,
     totalVnd: session.cost,
+    ...(session.measuredCost != null ? { measuredCost: session.measuredCost } : {}),
+    ...(session.walletLimitVnd != null ? { walletLimitVnd: session.walletLimitVnd } : {}),
     collectedVnd: session.chargedAmount ?? 0,
     dueVnd: session.amountDue ?? 0,
     paymentStatus: session.paymentStatus ?? null,

@@ -179,6 +179,7 @@ async function bindRfidForUser(res, { userId, rfidUid, vehicleName, ownerEmail, 
     tx.set(ref, {
       user_id: userId, rfid_uid: uid, locked: false, created_at: new Date(),
       ...(vehicleName ? { vehicle_name: vehicleName } : {}),
+      ...(adminId ? { linked_by: adminId, owner_email: ownerEmail, reader: captureRef ? 'charger' : 'usb' } : {}),
     });
     if (captureRef) tx.update(captureRef, { rfidCapture: null });
     return 200;

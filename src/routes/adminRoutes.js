@@ -13,7 +13,7 @@ const { getAllStationsAdmin, createStation, updateStation, deleteStation } = req
 
 router.use(verifyAdmin); // Chặn toàn bộ nếu không phải admin
 
-const { voidReceivable, invoiceConfig } = require('../services/sessionInvoices');
+const { invoiceConfig } = require('../services/sessionInvoices');
 const { requestStop, cancelUnstartedSession, closeInterruptedSession, requestWifiSetup, armRfidCapture, getRfidCapture, cancelRfidCapture } = require('../services/deviceSessions');
 const timestamp = require('../models/timestamp');
 
@@ -26,7 +26,7 @@ router.get('/operating-settings', (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json({ success: true, data: {
     firestoreMode: process.env.FIRESTORE_EMULATOR_HOST ? 'emulator' : 'cloud',
-    paymentMode: process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet',
+    paymentMode: process.env.FIRESTORE_MODE !== 'cloud' && process.env.EV_SESSION_PAYMENT_MODE === 'qr' ? 'qr' : 'wallet',
     vietQrConfigured: Boolean(invoiceConfig()?.bin),
     momoConfigured: Boolean(momoConfig()),
     walletTopUpEnabled: process.env.FIRESTORE_MODE !== 'cloud' || Boolean(topUpConfig()) ||
@@ -69,8 +69,8 @@ router.route('/rfid/capture/:id')
 router.get('/rfid', async (req, res) => {
   const snapshot = await db.collection('Rfids').get();
   res.json({ success: true, data: snapshot.docs.map(doc => {
-    const { rfid_uid, user_id, locked } = doc.data();
-    return { id: doc.id, uid: rfid_uid, userId: user_id, locked: locked === true };
+    const { rfid_uid, user_id, locked, owner_email } = doc.data();
+    return { id: doc.id, uid: rfid_uid, userId: user_id, ownerEmail: owner_email, locked: locked === true };
   }) });
 });
 
@@ -78,9 +78,9 @@ router.post('/rfid', async (req, res) => {
   const { email, rfidUid, captureChargerId } = req.body || {};
   if (typeof email !== 'string' || email.trim().length > 254 || !email.trim().includes('@') ||
       (captureChargerId === undefined
-        ? process.env.FIRESTORE_MODE === 'cloud' || typeof rfidUid !== 'string' || !/^(?:[0-9a-f]{2}){2,10}$/i.test(rfidUid.trim())
+        ? (process.env.FIRESTORE_MODE === 'cloud' && req.body?.reader !== 'usb') || typeof rfidUid !== 'string' || !/^(?:[0-9a-f]{2}){2,10}$/i.test(rfidUid.trim())
         : !validId(captureChargerId))) {
-    return res.status(400).json({ success: false, message: 'Nhập email tài khoản và đọc thẻ tại trụ.' });
+    return res.status(400).json({ success: false, message: 'Nhập email tài khoản và quét thẻ bằng đầu đọc USB hoặc tại trụ.' });
   }
   const accounts = await db.collection('Users').where('email', '==', email.trim()).get();
   if (accounts.size !== 1) {
@@ -144,18 +144,6 @@ router.post('/sessions/:id/close-interrupted', async (req, res) => {
 router.post('/sessions/:id/overload-test', async (req, res) => {
   if (!validId(req.params.id)) return res.sendStatus(400);
   res.status(202).json({ success: true, data: await requestStop(req.params.id, req.user.userId, true) });
-});
-
-router.post('/sessions/:id/void-receivable', async (req, res) => {
-  const { reason, expectedDueVnd } = req.body || {};
-  if (!validId(req.params.id) || typeof reason !== 'string' || !reason.trim() || reason.trim().length > 250 ||
-      !Number.isSafeInteger(expectedDueVnd) || expectedDueVnd <= 0) {
-    return res.status(400).json({ success: false, message: 'Nhập lý do hủy (tối đa 250 ký tự) và số tiền còn phải trả.' });
-  }
-  const status = await voidReceivable(req.params.id, reason.trim(), req.user.userId, expectedDueVnd);
-  if (status !== 200) return res.status(status).json({ success: false, message:
-    status === 404 ? 'Không tìm thấy phiên sạc.' : 'Khoản phải thu đã thay đổi hoặc chưa đủ điều kiện hủy. Hãy tải lại phiên.' });
-  return res.json({ success: true });
 });
 
 router.get('/energy-report', async (req, res) => {

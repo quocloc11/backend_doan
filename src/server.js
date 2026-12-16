@@ -28,7 +28,7 @@ app.use('/api/station', rfidRoutes);
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
-  if ([400, 401, 403, 404, 409].includes(error.status)) {
+  if ([400, 401, 402, 403, 404, 409, 503].includes(error.status)) {
     return res.status(error.status).json({ success: false, message: error.type === 'entity.parse.failed' ? 'JSON không hợp lệ' : error.message });
   }
   const endpoint = req.route?.path || req.path;
