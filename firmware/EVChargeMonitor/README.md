@@ -20,7 +20,7 @@ Trong Admin, chọn **Trạm và trụ sạc → Quản lý trụ → Thêm tr�
 
 ## Tìm backend bằng tên trên mạng demo
 
-Trong file `.env` của backend, đặt `EV_LAN_DISCOVERY=1` rồi khởi động lại. Với cổng 5000, firmware chung và Admin mặc định cấp cấu hình `http://ev-charge.local:5000/api`. Firmware mới sẽ hỏi tên này bằng mDNS, nhận IPv4 hiện tại của máy chạy backend và tra lại khi mất kết nối hoặc khi hết thời gian lưu tạm. Nếu trụ từng lưu IP số, cấp mã ghép mới để cập nhật cấu hình đã lưu trên đúng hồ sơ trụ.
+Trong file `.env` của backend, đặt `EV_LAN_DISCOVERY=1` rồi khởi động lại. Với cổng 5000, firmware chung và Admin mặc định cấp cấu hình `http://ev-charge.local:5000/api`. Firmware mới sẽ hỏi tên này bằng mDNS, nhận IPv4 hiện tại của máy chạy backend và giữ địa chỉ đang dùng và tra lại khi kết nối lỗi hoặc khi đổi mạng. Nếu trụ từng lưu IP số, cấp mã ghép mới để cập nhật cấu hình đã lưu trên đúng hồ sơ trụ.
 
 Laptop và ESP32 cần chung mạng LAN cho phép thiết bị liên lạc với nhau và cho phép mDNS (UDP 5353) cùng HTTP cổng 5000. Thử trước trên mạng riêng hoặc hotspot 2.4 GHz. Nếu mạng của hội trường chặn multicast, dùng hotspot riêng hoặc đặt `VITE_DEVICE_API_URL` trong cấu hình Admin, build lại và cấp mã ghép mới. Bản demo dùng HTTP trong mạng tin cậy. Khi triển khai thực tế, dùng tên miền HTTPS của backend và firmware xác thực chứng chỉ máy chủ.
 

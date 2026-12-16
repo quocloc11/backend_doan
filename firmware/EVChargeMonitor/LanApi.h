@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <ESPmDNS.h>
+#include <WiFi.h>
 
 inline String resolveLanApi(const String& api, bool refresh = false) {
   const int path = api.indexOf('/', 7);
@@ -13,15 +14,29 @@ inline String resolveLanApi(const String& api, bool refresh = false) {
 
   static bool started = false;
   static String cachedHost;
+  static String cachedSsid;
+  static IPAddress localAddress;
+  static IPAddress gatewayAddress;
   static IPAddress cachedAddress;
-  static unsigned long resolvedAt = 0;
+  static bool lookupAttempted = false;
   static unsigned long lastLookupAt = 0;
-  const unsigned long now = millis();
-  if (cachedHost != host) {
+  const IPAddress currentLocal = WiFi.localIP();
+  const IPAddress currentGateway = WiFi.gatewayIP();
+  const String ssid = WiFi.SSID();
+  if (cachedHost != host || cachedSsid != ssid || localAddress != currentLocal || gatewayAddress != currentGateway) {
     cachedHost = host;
+    cachedSsid = ssid;
+    localAddress = currentLocal;
+    gatewayAddress = currentGateway;
     cachedAddress = IPAddress();
+    lookupAttempted = false;
   }
-  if (refresh || !static_cast<uint32_t>(cachedAddress) || (now - resolvedAt >= 20000 && now - lastLookupAt >= 4000)) {
+
+  // A missing multicast answer does not invalidate a service reached by unicast.
+  const bool needsLookup = refresh || !static_cast<uint32_t>(cachedAddress);
+  if (needsLookup && (!lookupAttempted || millis() - lastLookupAt >= 4000)) {
+    lookupAttempted = true;
+    lastLookupAt = millis();
     if (!started) {
       char deviceName[24];
       snprintf(deviceName, sizeof(deviceName), "ev-esp-%08lX",
@@ -29,14 +44,8 @@ inline String resolveLanApi(const String& api, bool refresh = false) {
       started = MDNS.begin(deviceName);
     }
     if (started) {
-      lastLookupAt = millis();
       const IPAddress address = MDNS.queryHost(host.substring(0, host.length() - 6), 1200);
-      if (static_cast<uint32_t>(address)) {
-        cachedAddress = address;
-        resolvedAt = millis();
-      } else if (refresh || millis() - resolvedAt >= 60000) {
-        cachedAddress = IPAddress();
-      }
+      if (static_cast<uint32_t>(address)) cachedAddress = address;
     }
   }
   if (!static_cast<uint32_t>(cachedAddress)) return "";

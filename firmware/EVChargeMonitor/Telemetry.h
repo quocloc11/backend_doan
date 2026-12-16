@@ -47,6 +47,7 @@ inline void telemetryWorker(void *) {
   bool lastRelayClosed = false;
   bool wasReady = false;
   bool heartbeatConfirmed = false;
+  uint8_t transportFailures = 0;
   unsigned long lastHeartbeatOk = 0;
   for (;;) {
     wifi.tick();
@@ -63,6 +64,8 @@ inline void telemetryWorker(void *) {
     if (justConnected) {
       lastSend = now - idleInterval;
       heartbeatConfirmed = false;
+      transportFailures = 0;
+      refreshAddress = true;
       Serial.printf("[wifi] IP %s | API da luu %s\n", WiFi.localIP().toString().c_str(), wifi.apiBase());
     }
     TelemetrySample sample{};
@@ -127,7 +130,12 @@ inline void telemetryWorker(void *) {
       serializeJson(payload, body);
       const int status = sendDeviceRequest(url + "/heartbeat", authorization, body, response);
       Serial.printf("[telemetry] %s HTTP %d\n", wifi.chargerId(), status);
-      refreshAddress = status == HTTPC_ERROR_CONNECTION_REFUSED;
+      if (status < 0) {
+        if (transportFailures < 2) ++transportFailures;
+        refreshAddress = status == HTTPC_ERROR_CONNECTION_REFUSED || transportFailures >= 2;
+      } else {
+        transportFailures = 0;
+      }
       if (status == 200) {
         lastRelayClosed = sample.relayClosed;
         lastHeartbeatOk = millis();
