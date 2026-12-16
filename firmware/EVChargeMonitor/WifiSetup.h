@@ -77,7 +77,7 @@ class WifiSetup {
       }
       if (storage.putBytes("provisioned", &candidate, sizeof(candidate)) == sizeof(candidate)) {
         current = candidate;
-        result = "Da luu. ESP32 da ket noi Wi-Fi. Hay kiem tra trang thai tru tren Admin.";
+        result = "Da luu. ESP32 da ket noi Wi-Fi. Quay lai ung dung de kiem tra kich hoat.";
         closeAt = millis();
         closing = true;
       } else {
@@ -172,8 +172,9 @@ class WifiSetup {
   }
 
   static bool validApi(const String& api) {
-    if (api.length() > 128 || !api.startsWith("http://") || !api.endsWith("/api")) return false;
-    const String authority = api.substring(7, api.length() - 4);
+    const bool secure = api.startsWith("https://");
+    if (api.length() > 128 || (!secure && !api.startsWith("http://")) || !api.endsWith("/api")) return false;
+    const String authority = api.substring(secure ? 8 : 7, api.length() - 4);
     const int colon = authority.indexOf(':');
     const String host = colon < 0 ? authority : authority.substring(0, colon);
     if (!host.length() || host.equalsIgnoreCase("localhost") || host.startsWith("127.") || host == "0.0.0.0") return false;

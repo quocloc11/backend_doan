@@ -593,3 +593,56 @@ test('authenticated driving route validates coordinates and converts the provide
     provider.mock.restore();
   }
 });
+
+test('installer submits, admin decides, and only the requester claims the approved trụ', async () => {
+  const previous = process.env.EV_INSTALL_DEVICE_API_URL;
+  process.env.EV_INSTALL_DEVICE_API_URL = 'https://devices.example.test/api';
+  const admin = token('admin');
+  const installer = token('u1');
+  const other = token('u2');
+  const base = '/admin/stations/managed/charger-requests/';
+  const submit = code => request('/me/charger-requests', {
+    method: 'POST', auth: installer, body: { stationId: 'managed', code },
+  });
+  const claim = (id, auth = installer) => request('/me/charger-requests/' + id + '/claim', { method: 'POST', auth });
+  const decide = (id, decision, auth = admin) => request(base + id + '/decision', { method: 'POST', auth, body: { decision } });
+  try {
+    const proposed = await submit('PHONE-TEST');
+    assert.equal(proposed.status, 201);
+    const { data: { id } } = await proposed.json();
+    assert.equal((await submit('phone-test')).status, 409);
+    assert.equal((await claim(id)).status, 409);
+    assert.equal((await decide(id, 'approved', installer)).status, 403);
+    const isolated = await request('/me/charger-requests', { auth: other }).then(response => response.json());
+    assert.equal(isolated.data.some(item => item.id === id), false);
+
+    assert.equal((await decide(id, 'approved')).status, 200);
+    Object.assign(records.ChargerInstallationRequests[id], writes.at(-1).values);
+    const { chargerId } = records.ChargerInstallationRequests[id];
+    assert.equal(records.Chargers[chargerId].deviceKeyHash, undefined);
+    assert.equal((await claim(id, other)).status, 404);
+    const approved = await claim(id);
+    assert.equal(approved.status, 200);
+    assert.equal(approved.headers.get('cache-control'), 'no-store');
+    const { data } = await approved.json();
+    const setup = new URL(data.setupUrl);
+    assert.equal(setup.hostname, '192.168.4.1');
+    const pairing = new URLSearchParams(setup.hash.slice(1)).get('pair');
+    assert.match(pairing, new RegExp('^' + chargerId + ':[a-f0-9]{48}\\|https://devices\\.example\\.test/api$'));
+    assert.equal(writes.at(-1).values.enrollment.hash.length, 64);
+
+    const denied = await submit('PHONE-REJECT');
+    const { data: { id: rejectedId } } = await denied.json();
+    assert.equal((await decide(rejectedId, 'rejected')).status, 200);
+    Object.assign(records.ChargerInstallationRequests[rejectedId], writes.at(-1).values);
+    assert.equal((await claim(rejectedId)).status, 409);
+    assert.equal(records.ChargerInstallationRequests[rejectedId].chargerId, undefined);
+  } finally {
+    delete records.ChargerInstallationRequests;
+    for (const [id, charger] of Object.entries(records.Chargers)) {
+      if (charger.installationRequestId) delete records.Chargers[id];
+    }
+    if (previous === undefined) delete process.env.EV_INSTALL_DEVICE_API_URL;
+    else process.env.EV_INSTALL_DEVICE_API_URL = previous;
+  }
+});

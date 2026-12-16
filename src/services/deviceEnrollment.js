@@ -37,6 +37,11 @@ async function redeemEnrollment(id, code, deviceKey) {
     }
     requireIdle(charger);
     const now = new Date();
+    if (charger.installationRequestId) {
+      tx.update(db.collection('ChargerInstallationRequests').doc(charger.installationRequestId), {
+        status: 'paired', pairedAt: now,
+      });
+    }
     tx.update(ref, {
       deviceKeyHash, deviceManaged: true, monitoringOnly: false,
       lastSeenAt: null, supportsWifiSetup: false, wifiSetupRequestedUntil: null, updatedAt: now,

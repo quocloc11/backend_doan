@@ -1,6 +1,8 @@
 #pragma once
 #include <ArduinoJson.h>
 #include <Preferences.h>
+#include <WiFiClientSecure.h>
+#include <time.h>
 
 #ifndef ENABLE_BACKEND_SESSIONS
 #define ENABLE_BACKEND_SESSIONS 0
@@ -29,11 +31,30 @@ static Preferences sessionStore;
 
 inline int sendDeviceRequest(const String& url, const String& authorization,
     const String& body, JsonDocument& reply) {
-  WiFiClient client;
+  WiFiClient localClient;
+  WiFiClientSecure secureClient;
+  WiFiClient* client = &localClient;
+  if (url.startsWith("https://")) {
+#ifdef EV_DEVICE_CA_CERT
+    static bool ntpStarted = false;
+    if (!ntpStarted) {
+      configTime(0, 0, "pool.ntp.org", "time.google.com");
+      ntpStarted = true;
+    }
+    struct tm now{};
+    if (!getLocalTime(&now, 4000)) return -1;
+    secureClient.setCACert(EV_DEVICE_CA_CERT);
+    secureClient.setHandshakeTimeout(5);
+    client = &secureClient;
+#else
+    Serial.println("[https] Chua cau hinh CA trong TelemetryConfig.h");
+    return -1;
+#endif
+  }
   HTTPClient http;
   http.setConnectTimeout(1500);
   http.setTimeout(1500);
-  if (!http.begin(client, url)) return -1;
+  if (!http.begin(*client, url)) return -1;
   http.addHeader("Content-Type", "application/json");
   if (authorization.length()) http.addHeader("Authorization", authorization);
   const int status = body.length() ? http.POST(body) : http.GET();

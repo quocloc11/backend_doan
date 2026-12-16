@@ -12,7 +12,11 @@ const { topUpConfig } = require('../services/cloudTopups');
 
 const { drivingRoute } = require('../services/drivingRoute');
 
+const { listRequests, submitRequest, claimRequest } = require('../services/chargerRequests');
+
 router.use(verifyAccount);
+router.route('/charger-requests').get((req, res) => listRequests(req, res)).post(submitRequest);
+router.post('/charger-requests/:id/claim', claimRequest);
 router.post('/driving-route', drivingRoute);
 router.get('/', async (req, res) => {
   const { email, full_name, phone, wallet_balance, rfid_cards, rfidCards } = req.account;

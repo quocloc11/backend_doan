@@ -86,3 +86,11 @@ Luồng này dùng nút nhấn nhả SW1 kéo GPIO16 xuống GND. Xác nhận ch
 Nhả nút rồi nhấn–nhả thêm hai lần, mỗi trạng thái giữ tối thiểu 50 ms. TFT và RFID hoạt động lại khi nút đã nhả. Relay chỉ đóng khi thẻ được xác thực cho phiên mới. Phiên chờ đối soát và khóa do quá dòng hoặc lỗi INA219 tiếp tục được kiểm tra. Thao tác giữ GPIO16 khi khởi động vẫn mở cấu hình Wi-Fi.
 
 Lệnh tắt hiển thị ILI9341 làm màn hình tối. Đèn nền có thể còn sáng mờ nếu chân BL được nối nguồn trực tiếp. Thử trên tải LED điện áp thấp. Chức năng này là dừng bằng firmware, thiết bị dùng điện lưới cần mạch ngắt an toàn độc lập.
+
+## Người lắp gửi yêu cầu từ điện thoại
+
+1. Kỹ thuật viên chuẩn bị ESP32 với firmware hiện tại, chế độ phiên v2 và cấu hình cho thiết bị chưa ghép.
+2. Người lắp đăng nhập app, vào **Hồ sơ → Đăng ký lắp trụ**, chọn trạm, nhập mã trên tem và gửi yêu cầu. Admin mở chi tiết trạm, kiểm tra email người gửi cùng mã trên tem trong **Yêu cầu lắp trụ**, rồi duyệt hoặc từ chối.
+3. Sau khi được duyệt, người gửi bấm **Kích hoạt ESP32**, kết nối điện thoại với Wi-Fi EV‑Setup hiện trên TFT, quay lại app rồi bấm **Mở trang ESP32**. Chọn Wi-Fi tại trạm, nhập mật khẩu và lưu. Link chuyển mã một lần và địa chỉ máy chủ từ cấu hình của hệ thống. Sau khi ESP32 gửi heartbeat, Admin thấy trạng thái vận hành.
+
+Để dùng ở xa, đơn vị vận hành triển khai web/app và API qua HTTPS có tên miền truy cập được từ Internet. Đặt `EV_INSTALL_DEVICE_API_URL` thành URL API HTTPS của thiết bị trong backend. Trong `TelemetryConfig.h` của bản firmware phân phối, khai báo chuỗi PEM chứng chỉ CA gốc phù hợp với máy chủ rồi định nghĩa `EV_DEVICE_CA_CERT` trỏ đến chuỗi đó. ESP32 đồng bộ giờ qua NTP và xác thực chứng chỉ máy chủ. Khi demo trong LAN, có thể đặt URL API HTTP riêng trong `EV_INSTALL_DEVICE_API_URL`. Chỉ kỹ thuật viên cấu hình URL một lần cho hệ thống. Người lắp chọn Wi-Fi và thao tác trên điện thoại.

@@ -11,6 +11,8 @@ const { validId, sessionView } = require('./sessionData');
 const { verifyAdmin } = require('../middlewares/authMiddleware');
 const { getAllStationsAdmin, createStation, updateStation, deleteStation } = require('../controllers/adminController');
 
+const { listRequests, decideRequest } = require('../services/chargerRequests');
+
 router.use(verifyAdmin); // Chặn toàn bộ nếu không phải admin
 
 const { invoiceConfig } = require('../services/sessionInvoices');
@@ -257,6 +259,9 @@ router.get('/transaction-report', async (req, res) => {
   return res.json({ success: true, data: transactionReport(snapshot.docs, range, dates) });
 });
 
+router.get('/charger-requests', (req, res) => listRequests(req, res, true));
+router.get('/stations/:stationId/charger-requests', (req, res) => listRequests(req, res));
+router.post('/stations/:stationId/charger-requests/:id/decision', decideRequest);
 router.get('/stations', getAllStationsAdmin);
 router.post('/stations', createStation);
 router.put('/stations/:id', updateStation);
