@@ -752,6 +752,7 @@ void loop() {
           showNoticeBar("DA DOC THE - XAC NHAN TREN ADMIN", ILI9341_GREEN);
         } else {
           const char* message = reply.status == RFID_WIFI_UNAVAILABLE ? "ESP32 CHUA CO WI-FI" :
+            reply.status == RFID_LAN_NAME_UNRESOLVED ? "KHONG TIM THAY MAY CHU LAN" :
             reply.status == RFID_BACKEND_UNREACHABLE ? "KHONG KET NOI MAY CHU" :
             reply.status >= 500 ? "MAY CHU BAN - THU LAI" :
             reply.status == 201 ? "PHAN HOI KHONG HOP LE" :

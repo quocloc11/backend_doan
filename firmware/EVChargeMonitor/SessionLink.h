@@ -11,6 +11,7 @@
 constexpr unsigned long RFID_AUTH_TIMEOUT_MS = 6000;
 constexpr int RFID_WIFI_UNAVAILABLE = -100;
 constexpr int RFID_BACKEND_UNREACHABLE = -101;
+constexpr int RFID_LAN_NAME_UNRESOLVED = -102;
 struct StartJob { char uid[64]; char requestId[17]; unsigned long queuedAt; uint8_t attempts; };
 struct StartReply { char sessionId[64]; int status; float energyLimitKwh; };
 struct StopJob { char sessionId[64]; float energyKwh; float voltage; float current; unsigned long elapsedSec; char reason[24]; };

@@ -55,6 +55,7 @@ inline void telemetryWorker(void *) {
     if (justConnected) {
       lastSend = now - idleInterval;
       heartbeatConfirmed = false;
+      Serial.printf("[wifi] IP %s | API da luu %s\n", WiFi.localIP().toString().c_str(), wifi.apiBase());
     }
     TelemetrySample sample{};
     const bool hasSample = xQueuePeek(telemetryQueue, &sample, 0) == pdTRUE;
@@ -83,11 +84,12 @@ inline void telemetryWorker(void *) {
         StartJob start{};
         if (ENABLE_BACKEND_SESSIONS && uxQueueMessagesWaiting(stopJobs) == 0 && xQueueReceive(startJobs, &start, 0) == pdTRUE) {
           StartReply reply{};
-          reply.status = connected ? RFID_BACKEND_UNREACHABLE : RFID_WIFI_UNAVAILABLE;
+          reply.status = connected ? RFID_LAN_NAME_UNRESOLVED : RFID_WIFI_UNAVAILABLE;
           xQueueOverwrite(startReplies, &reply);
         }
       }
-      if (heartbeatDue) Serial.println(connected ? "[telemetry] Dang tim backend trong mang LAN" : "[telemetry] Dang cho Wi-Fi/cau hinh");
+      if (heartbeatDue && connected) Serial.printf("[lan] Khong tim thay %s qua mDNS\n", wifi.apiBase());
+      else if (heartbeatDue) Serial.println("[telemetry] Dang cho Wi-Fi/cau hinh");
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
     }

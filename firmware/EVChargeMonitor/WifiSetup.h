@@ -75,13 +75,16 @@ class WifiSetup {
       updateDisplay("CHO DIEN THOAI KET NOI");
     }
     if (testing && now - testedAt >= 1000 && WiFi.status() == WL_CONNECTED && WiFi.SSID() == candidate.ssid) {
-      const int pairingStatus = testingPair ? verifyPairing() : 200;
+      const bool checkingApi = strcmp(candidate.api, current.api) != 0;
+      const int pairingStatus = testingPair || checkingApi ? verifyPairing() : 200;
       if (pairingStatus != 200) {
         const bool invalidCode = pairingStatus == 401 || pairingStatus == 403;
-        result = invalidCode ? "Ma ghep bi tu choi. Hay lay ma moi trong ung dung."
+        result = !testingPair ? "Da vao Wi-Fi nhung API chua phan hoi hop le. Dia chi cu van duoc giu."
+          : invalidCode ? "Ma ghep bi tu choi. Hay lay ma moi trong ung dung."
           : "Da vao Wi-Fi nhung chua ghep duoc. Kiem tra may chu va thu lai.";
         testing = false;
-        returnToSetup(invalidCode ? "MA GHEP BI TU CHOI" : "CHUA GHEP DUOC MAY CHU");
+        returnToSetup(!testingPair ? "KIEM TRA DIA CHI MAY CHU"
+          : invalidCode ? "MA GHEP BI TU CHOI" : "CHUA GHEP DUOC MAY CHU");
         return;
       }
       if (storage.putBytes("provisioned", &candidate, sizeof(candidate)) == sizeof(candidate)) {
@@ -226,7 +229,7 @@ class WifiSetup {
     const String api = resolveLanApi(candidate.api, true);
     if (!api.length()) return -1;
     const String endpoint = api + "/device/chargers/" + candidate.id;
-    if (enrollmentCode.length() == 48) {
+    if (testingPair && enrollmentCode.length() == 48) {
       JsonDocument request;
       request["code"] = enrollmentCode;
       request["deviceKey"] = candidate.key;
@@ -255,6 +258,17 @@ class WifiSetup {
     if (!port.length() || port.length() > 5) return false;
     for (unsigned int i = 0; i < port.length(); ++i) if (port[i] < '0' || port[i] > '9') return false;
     return port.toInt() > 0 && port.toInt() <= 65535;
+  }
+
+  static bool localHttpApi(const String& api) {
+    if (!validApi(api) || !api.startsWith("http://")) return false;
+    const int port = api.indexOf(':', 7);
+    const String host = api.substring(7, port < 0 ? api.length() - 4 : port);
+    if (host.endsWith(".local")) return true;
+    IPAddress address;
+    if (!address.fromString(host.c_str())) return false;
+    return address[0] == 10 || (address[0] == 192 && address[1] == 168) ||
+      (address[0] == 172 && address[1] >= 16 && address[1] <= 31);
   }
 
   void reconnect() {
@@ -313,6 +327,12 @@ class WifiSetup {
         "<label>Tên mạng (nếu mạng bị ẩn)<input id=ssid name=ssid maxlength=32 required></label>"
         "<label>Mật khẩu Wi-Fi"
         "<input name=password type=password maxlength=64></label>");
+      if (!showPair && localHttpApi(current.api)) {
+        html += F("<details><summary>Cài đặt máy chủ nội bộ</summary>"
+          "<label>Địa chỉ API<input name=localApi maxlength=128 value='");
+        html += escapeHtml(current.api);
+        html += F("'></label><p>Chỉ đổi khi máy chủ trong cùng Wi-Fi đã đổi địa chỉ.</p></details>");
+      }
       if (showPair) {
         html += F("<input id=pair name=pair type=hidden>"
           "<p id=pair-status role=status>Quét QR ghép trụ từ Admin để tiếp tục.</p>");
@@ -385,6 +405,15 @@ class WifiSetup {
       }
     }
     testingPair = !paired() || pair.length() > 0;
+    if (!testingPair && server.hasArg("localApi")) {
+      api = server.arg("localApi");
+      api.trim();
+      if (!localHttpApi(current.api) || !localHttpApi(api)) {
+        result = "Chi chap nhan dia chi HTTP noi bo, co duoi /api.";
+        showPage(400);
+        return;
+      }
+    }
     if (testingPair) {
       if (sessionStore.getString("activeId", "").length() || sessionStore.getBytesLength("pendingStop")) {
         result = "Thiet bi con phien chua dong. Doi soat truoc khi ghep lai.";
@@ -411,7 +440,7 @@ class WifiSetup {
       strlcpy(candidate.id, id.c_str(), sizeof(candidate.id));
       strlcpy(candidate.key, (code.length() == 48 ? generatedKey : code).c_str(), sizeof(candidate.key));
     }
-    copySettings(candidate, ssid.c_str(), password.c_str(), testingPair ? api.c_str() : current.api);
+    copySettings(candidate, ssid.c_str(), password.c_str(), api.c_str());
     activityAt = testedAt = millis();
     testing = true;
     result = "";
