@@ -9,6 +9,7 @@ const app = express();
 
 app.use(express.json());
 app.use(cors());
+app.get('/api/health', (req, res) => res.set('Cache-Control', 'no-store').json({ success: true }));
 
 // Gắn các nhóm Routes vào hệ thống tiền tố /api
 app.use('/api/device', require('./routes/deviceRoutes'));
@@ -24,7 +25,7 @@ app.use('/api/payment', paymentRoutes);
 // --- ĐÃ SỬA: Đưa rfidRoutes lên ĐÂY (trước app.listen) để Express đăng ký kịp tuyến đường ---
 const rfidRoutes = require('./routes/rfidRoutes');
 app.use('/api/station', rfidRoutes);
-// Đường dẫn hoàn chỉnh ESP32 gọi lên sẽ là: http://192.168.1.15:5000/api/station/rfid-scan
+
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);

@@ -235,10 +235,12 @@ class WifiSetup {
       request["deviceKey"] = candidate.key;
       String body;
       serializeJson(request, body);
-      return sendDeviceRequest(endpoint + "/enrollment", "", body, reply);
+      const int status = sendDeviceRequest(endpoint + "/enrollment", "", body, reply);
+      return status == 200 && reply["success"] != true ? 502 : status;
     }
-    return sendDeviceRequest(endpoint + "/heartbeat", String("Bearer ") + candidate.key,
+    const int status = sendDeviceRequest(endpoint + "/heartbeat", String("Bearer ") + candidate.key,
       "{\"relayClosed\":false,\"supportsWifiSetup\":true}", reply);
+    return status == 200 && reply["success"] != true ? 502 : status;
   }
 
   static bool validApi(const String& api) {

@@ -758,6 +758,7 @@ void loop() {
             reply.status == 201 ? "PHAN HOI KHONG HOP LE" :
             reply.status == 402 ? "NAP VI TOI THIEU 10.000 D" :
             reply.status == 403 ? "KIEM TRA LIEN KET THE" :
+            reply.status == 404 ? "KIEM TRA DUONG DAN API" :
             reply.status == 409 ? "TRU HOAC TAI KHOAN BAN" :
             reply.status == 401 ? "KIEM TRA KHOA THIET BI" : "BACKEND TU CHOI SAC";
           showNoticeBar(message, ILI9341_RED);

@@ -11,7 +11,7 @@ const { validId, sessionView } = require('./sessionData');
 const { verifyAdmin } = require('../middlewares/authMiddleware');
 const { getAllStationsAdmin, createStation, updateStation, deleteStation } = require('../controllers/adminController');
 
-const { listRequests, decideRequest } = require('../services/chargerRequests');
+const { listRequests, decideRequest, deviceApiUrl } = require('../services/chargerRequests');
 
 router.use(verifyAdmin); // Chặn toàn bộ nếu không phải admin
 
@@ -175,6 +175,7 @@ function enableDeviceProtocol(tx, ref, station, enabled) {
 }
 
 router.post('/chargers/:id/enrollment', async (req, res) => {
+  const apiUrl = deviceApiUrl(false);
   if (!validId(req.params.id)) return res.sendStatus(400);
   const ref = db.collection('Chargers').doc(req.params.id);
   const { code, expiresAt, record } = createEnrollment(req.user.userId);
@@ -190,11 +191,12 @@ router.post('/chargers/:id/enrollment', async (req, res) => {
     return charger.code;
   });
   res.set('Cache-Control', 'no-store').json({ success: true, data: {
-    id: ref.id, code: chargerCode, pairingCode: ref.id + ':' + code, expiresAt,
+    id: ref.id, code: chargerCode, pairingCode: ref.id + ':' + code, expiresAt, apiUrl,
   } });
 });
 
 router.post('/chargers/:id/device-key', async (req, res) => {
+  const apiUrl = deviceApiUrl(false);
   if (!validId(req.params.id)) return res.sendStatus(400);
   const ref = db.collection('Chargers').doc(req.params.id);
   const { deviceKey, deviceKeyHash } = newDeviceKey();
@@ -210,7 +212,7 @@ router.post('/chargers/:id/device-key', async (req, res) => {
       enableDeviceProtocol(tx, stationRef, station, req.body?.enableStation);
     }
     tx.update(ref, { deviceKeyHash, enrollment: null, deviceManaged: true, lastSeenAt: null, updatedAt: new Date() });
-    return { id: ref.id, code: charger.code, deviceKey, monitoringOnly: charger.monitoringOnly === true };
+    return { id: ref.id, code: charger.code, deviceKey, apiUrl, monitoringOnly: charger.monitoringOnly === true };
   });
   res.set('Cache-Control', 'no-store').json({ success: true, data });
 });
@@ -226,6 +228,7 @@ router.post('/stations/:id/chargers', async (req, res) => {
   const ref = chargers.doc(id);
   const credentials = req.body?.provision === true ? newDeviceKey() : null;
   const enrollment = req.body?.provision === 'pairing' ? createEnrollment(req.user.userId) : null;
+  const apiUrl = credentials || enrollment ? deviceApiUrl(false) : undefined;
   await db.runTransaction(async tx => {
     const stationRef = db.collection('Stations').doc(stationId);
     const station = await tx.get(stationRef);
@@ -242,7 +245,7 @@ router.post('/stations/:id/chargers', async (req, res) => {
   });
   if (credentials || enrollment) res.set('Cache-Control', 'no-store');
   return res.status(201).json({ success: true, data: {
-    id, stationId, code, ...(credentials ? { deviceKey: credentials.deviceKey } : {}),
+    id, stationId, code, apiUrl, ...(credentials ? { deviceKey: credentials.deviceKey } : {}),
     ...(enrollment ? { pairingCode: id + ':' + enrollment.code, expiresAt: enrollment.expiresAt } : {}),
   } });
 });

@@ -77,3 +77,11 @@ Firmware cũ giữ đường dẫn và cách vận hành cũ trên trạm chưa 
 Admin và bản Expo web của `build:platform` mặc định gọi `/api` trên cùng tên miền. Vite chuyển tiếp `/api` sang cổng backend 5000 khi chạy dev hoặc preview. Trên môi trường triển khai, reverse proxy HTTPS cần phục vụ thư mục `dist`, chuyển `/api/*` tới backend, và có fallback SPA cho `/admin/*` cùng `/app/*`. Không nhúng localhost vào bản web cho khách truy cập.
 
 Ứng dụng native dùng `EXPO_PUBLIC_API_URL` khi build để chọn điểm vào API công khai. Dùng URL HTTPS cố định cho bản phát hành; mDNS `ev-charge.local` là cấu hình LAN của bản demo. Firmware ESP32 hiện tại dùng HTTP trong mạng thử nghiệm, cần triển khai và kiểm chứng TLS trước khi đưa thiết bị ra mạng ngoài.
+
+## Kiểm tra kết nối ESP32 trước khi triển khai HTTPS
+
+- Khi quẹt RFID, ESP32 gọi trực tiếp API backend. Điện thoại tham gia luồng cấu hình Wi-Fi hoặc xem app.
+- Trên máy chạy backend, mở `http://127.0.0.1:5000/api/health` để kiểm tra HTTP, sau đó mở `/api/stations` để kiểm tra đọc Firestore.
+- Trên Serial Monitor 115200, dòng `[wifi]` cho biết IP của trụ và API đang lưu. `[lan]` là lỗi tìm tên mDNS. `[http]` in lỗi kết nối của thư viện HTTP. `[telemetry] ... HTTP 200` là backend đã nhận heartbeat. Sau khi quẹt, `[session-start] HTTP 201` là backend đã cho phép bắt đầu phiên.
+- Trong môi trường HTTPS, đặt `EV_INSTALL_DEVICE_API_URL=https://<tên-miền-api>/api` trên backend. App web và Admin dùng `/api` khi máy chủ web chuyển tiếp đường dẫn đó đến backend. Khi tách tên miền, dùng `VITE_API_URL` cho Admin và `EXPO_PUBLIC_API_URL` cho app. App điện thoại cần `EXPO_PUBLIC_API_URL` trỏ tới API HTTPS.
+- Firmware HTTPS cần CA được cấu hình qua `EV_DEVICE_CA_CERT` và truy cập NTP. Trụ đã lưu API nội bộ cần nhận cấu hình mới khi đổi tên miền. `192.168.4.1` là địa chỉ điểm phát cấu hình của từng ESP32. Các webhook thanh toán dùng địa chỉ HTTPS công khai của backend.

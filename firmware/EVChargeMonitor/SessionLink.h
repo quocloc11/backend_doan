@@ -62,6 +62,7 @@ inline int sendDeviceRequest(const String& url, const String& authorization,
   http.addHeader("Content-Type", "application/json");
   if (authorization.length()) http.addHeader("Authorization", authorization);
   const int status = body.length() ? http.POST(body) : http.GET();
+  if (status < 0) Serial.printf("[http] %d %s\n", status, HTTPClient::errorToString(status).c_str());
   if (status >= 200 && status < 500) deserializeJson(reply, http.getString());
   http.end();
   return status;

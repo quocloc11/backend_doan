@@ -75,8 +75,9 @@ async function decideRequest(req, res) {
   return res.json({ success: true });
 }
 
-function deviceApiUrl() {
+function deviceApiUrl(required = true) {
   const value = process.env.EV_INSTALL_DEVICE_API_URL?.trim();
+  if (!required && !value) return undefined;
   if (/^https?:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?\/api$/i.test(value ?? '') && value.length <= 128) {
     let url;
     try { url = new URL(value); } catch { fail(503, 'Địa chỉ kết nối thiết bị không hợp lệ.'); }
@@ -110,4 +111,4 @@ async function claimRequest(req, res) {
   });
 }
 
-module.exports = { listRequests, submitRequest, decideRequest, claimRequest };
+module.exports = { listRequests, submitRequest, decideRequest, claimRequest, deviceApiUrl };

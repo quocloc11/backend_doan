@@ -646,3 +646,24 @@ test('installer submits, admin decides, and only the requester claims the approv
     else process.env.EV_INSTALL_DEVICE_API_URL = previous;
   }
 });
+
+test('public health responds and Admin pairing uses the configured HTTPS device API', async () => {
+  const health = await request('/health');
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { success: true });
+  const previous = process.env.EV_INSTALL_DEVICE_API_URL;
+  process.env.EV_INSTALL_DEVICE_API_URL = 'https://devices.example.test/api';
+  try {
+    const response = await request('/admin/stations/managed/chargers', {
+      method: 'POST', auth: token('admin'), body: { code: 'TLS-TEST', provision: 'pairing' },
+    });
+    assert.equal(response.status, 201);
+    const { data } = await response.json();
+    assert.equal(data.apiUrl, 'https://devices.example.test/api');
+    assert.match(data.pairingCode, /:[a-f0-9]{48}$/);
+    delete records.Chargers[data.id];
+  } finally {
+    if (previous === undefined) delete process.env.EV_INSTALL_DEVICE_API_URL;
+    else process.env.EV_INSTALL_DEVICE_API_URL = previous;
+  }
+});
