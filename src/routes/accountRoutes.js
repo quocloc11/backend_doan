@@ -10,7 +10,10 @@ const { bindRfidForUser } = require('../controllers/rfidController');
 const { momoConfig } = require('../services/momoPayments');
 const { topUpConfig } = require('../services/cloudTopups');
 
+const { drivingRoute } = require('../services/drivingRoute');
+
 router.use(verifyAccount);
+router.post('/driving-route', drivingRoute);
 router.get('/', async (req, res) => {
   const { email, full_name, phone, wallet_balance, rfid_cards, rfidCards } = req.account;
   const legacyCards = Array.isArray(rfid_cards || rfidCards) ? (rfid_cards || rfidCards) : [];

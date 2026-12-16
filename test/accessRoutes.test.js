@@ -564,3 +564,32 @@ test('cloud admin links a card at the USB counter without a charger capture', as
     else process.env.FIRESTORE_MODE = previous;
   }
 });
+
+test('authenticated driving route validates coordinates and converts the provider geometry', async () => {
+  const originalFetch = globalThis.fetch;
+  const start = { longitude: 106.69, latitude: 10.777 };
+  const end = { longitude: 106.70, latitude: 10.775 };
+  let providerCalls = 0;
+  const provider = mock.method(globalThis, 'fetch', (url, options) => {
+    if (String(url).startsWith(baseUrl)) return originalFetch(url, options);
+    providerCalls++;
+    assert.match(String(url), /106\.69,10\.777;106\.7,10\.775/);
+    return Promise.resolve(Response.json({ code: 'Ok', routes: [{
+      distance: 1650, duration: 240, geometry: { coordinates: [[106.69, 10.777], [106.70, 10.775]] },
+    }] }));
+  });
+  try {
+    const send = (auth, origin = start) => request('/me/driving-route', {
+      method: 'POST', auth, body: { origin, destination: end },
+    });
+    assert.equal((await send(undefined)).status, 401);
+    assert.equal((await send(token('u1'), { ...start, latitude: 91 })).status, 400);
+    const response = await send(token('u1'));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual((await response.json()).data, { coordinates: [start, end], distanceM: 1650, durationSec: 240 });
+    assert.equal(providerCalls, 1);
+  } finally {
+    provider.mock.restore();
+  }
+});

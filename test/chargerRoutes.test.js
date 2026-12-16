@@ -123,3 +123,18 @@ test('rejects invalid or repeated filters', async () => {
     assert.equal((await response.json()).success, false);
   }
 });
+
+test('first-time activation is distinct from a stale connection', async () => {
+  documents.push(
+    { id: 'new-device', stationId: 'SETUP', code: 'New', deviceManaged: true, enrollment: { hash: 'internal' } },
+    { id: 'old-device', stationId: 'SETUP', code: 'Old', deviceManaged: true, lastSeenAt: new Date(Date.now() - 60_000) },
+  );
+  try {
+    const { data } = await fetch(baseUrl + '?stationId=SETUP').then(response => response.json());
+    assert.deepEqual(data.map(device => device.status), ['pending_setup', 'offline']);
+    assert.equal(data[0].enrollmentState, 'issued');
+    assert.equal(data[0].enrollment, undefined);
+  } finally {
+    documents.splice(-2, 2);
+  }
+});
