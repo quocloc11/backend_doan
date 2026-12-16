@@ -96,6 +96,7 @@ String sessionId;
 String requestedUser;
 unsigned long requestStartedMs = 0;
 bool waitingAuthorization = false;
+bool authorizationTimeoutShown = false;
 bool waitingSettlement = false;
 WifiSetupDisplay currentSetupPage{};
 Receipt displayedReceipt{};
@@ -251,6 +252,10 @@ void drawWifiSetupScreen(const WifiSetupDisplay& page) {
   tft.print(page.password);
   tft.setCursor(12, 166);
   tft.print("Mo 192.168.4.1");
+  tft.setTextSize(1);
+  tft.setCursor(12, 202);
+  tft.setTextColor(ILI9341_YELLOW);
+  tft.print(page.status);
 }
 
 void drawMetricTile(int x, int y, const char* label, const char* unit) {
@@ -719,11 +724,12 @@ void loop() {
       waitingAuthorization = false;
       Serial.printf("[rfid-auth] HTTP %d sau %lu ms\n", reply.status, millis() - requestStartedMs);
       if (reply.sessionId[0]) {
-        if (!localStopLatched && millis() - requestStartedMs <= 15000 && inaOk && !localProtectionLatched && !isCharging &&
+        if (!localStopLatched && millis() - requestStartedMs < RFID_AUTH_TIMEOUT_MS && inaOk && !localProtectionLatched && !isCharging &&
             sessionStore.putString("activeId", reply.sessionId) == strlen(reply.sessionId)) {
           sessionId = reply.sessionId;
           beginLocalCharge(requestedUser, reply.energyLimitKwh);
         } else {
+          if (!localStopLatched) showNoticeBar("QUA HAN - DANG DONG PHIEN", ILI9341_RED);
           // A late authorization must not energize the relay.
           finalizeBackendSession(reply.sessionId, 0, "user_stop", 0, NAN, NAN);
         }
@@ -731,7 +737,11 @@ void loop() {
         if (reply.status == 202) {
           showNoticeBar("DA DOC THE - XAC NHAN TREN ADMIN", ILI9341_GREEN);
         } else {
-          const char* message = reply.status == 402 ? "NAP VI TOI THIEU 10.000 D" :
+          const char* message = reply.status == RFID_WIFI_UNAVAILABLE ? "ESP32 CHUA CO WI-FI" :
+            reply.status == RFID_BACKEND_UNREACHABLE ? "KHONG KET NOI MAY CHU" :
+            reply.status >= 500 ? "MAY CHU BAN - THU LAI" :
+            reply.status == 201 ? "PHAN HOI KHONG HOP LE" :
+            reply.status == 402 ? "NAP VI TOI THIEU 10.000 D" :
             reply.status == 403 ? "KIEM TRA LIEN KET THE" :
             reply.status == 409 ? "TRU HOAC TAI KHOAN BAN" :
             reply.status == 401 ? "KIEM TRA KHOA THIET BI" : "BACKEND TU CHOI SAC";
@@ -741,6 +751,10 @@ void loop() {
     }
   }
 
+  if (waitingAuthorization && !authorizationTimeoutShown && now - requestStartedMs >= RFID_AUTH_TIMEOUT_MS) {
+    authorizationTimeoutShown = true;
+    if (!localStopLatched) showNoticeBar("QUA HAN XAC THUC THE", ILI9341_RED);
+  }
   if (!isCharging && !waitingAuthorization) {
     NetworkUse expected = NetworkUse::Charging;
     networkUse.compare_exchange_strong(expected, NetworkUse::Idle);
@@ -749,7 +763,8 @@ void loop() {
     if (currentSetupPage.active) drawWifiSetupScreen(currentSetupPage);
     else if (!isCharging) {
       drawStandbyScreen();
-      if (waitingSettlement) showNoticeBar("DANG CHO DONG PHIEN CU", ILI9341_ORANGE);
+      if (currentSetupPage.status[0]) showNoticeBar(currentSetupPage.status, ILI9341_RED);
+      else if (waitingSettlement) showNoticeBar("DANG CHO DONG PHIEN CU", ILI9341_ORANGE);
     }
   }
   if (networkUse.load() == NetworkUse::Setup || localStopLatched || ignoreSwitchUntilRelease) return;
@@ -797,7 +812,8 @@ void loop() {
       snprintf(job.requestId, sizeof(job.requestId), "%08lX%08lX",
         (unsigned long)esp_random(), (unsigned long)esp_random());
       requestedUser = userId;
-      requestStartedMs = millis();
+      requestStartedMs = job.queuedAt = millis();
+      authorizationTimeoutShown = false;
       NetworkUse expected = NetworkUse::Idle;
       if (networkUse.compare_exchange_strong(expected, NetworkUse::Charging)) {
         waitingAuthorization = xQueueSend(startJobs, &job, 0) == pdTRUE;

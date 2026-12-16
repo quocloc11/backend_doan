@@ -8,7 +8,10 @@
 #define ENABLE_BACKEND_SESSIONS 0
 #endif
 
-struct StartJob { char uid[64]; char requestId[17]; };
+constexpr unsigned long RFID_AUTH_TIMEOUT_MS = 12000;
+constexpr int RFID_WIFI_UNAVAILABLE = -100;
+constexpr int RFID_BACKEND_UNREACHABLE = -101;
+struct StartJob { char uid[64]; char requestId[17]; unsigned long queuedAt; };
 struct StartReply { char sessionId[64]; int status; float energyLimitKwh; };
 struct StopJob { char sessionId[64]; float energyKwh; float voltage; float current; unsigned long elapsedSec; char reason[24]; };
 constexpr size_t MAX_DEVICE_QR_SIZE = 57;
@@ -176,9 +179,12 @@ inline void processSessionRequests(const String& base, const String& auth) {
     strlcpy(result.sessionId, sessionId, sizeof(result.sessionId));
     result.energyLimitKwh = response["data"]["energyLimitKwh"] | 0.0f;
   } else if (status < 0 || status >= 500 || status == 201) {
-    // Repeat the same request. The main loop can reject late authorization.
-    xQueueOverwrite(startJobs, &start);
-    return;
+    // Retry with the same ID to recover an authorization whose response was lost.
+    if (millis() - start.queuedAt < RFID_AUTH_TIMEOUT_MS) {
+      xQueueOverwrite(startJobs, &start);
+      return;
+    }
+    if (status < 0) result.status = RFID_BACKEND_UNREACHABLE;
   }
   const char* message = response["message"] | "";
   Serial.printf("[session-start] HTTP %d%s%.180s\n", status, message[0] ? " - " : "", message);

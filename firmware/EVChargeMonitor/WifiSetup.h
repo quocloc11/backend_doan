@@ -21,6 +21,7 @@ struct WifiSetupDisplay {
   bool active;
   char ssid[24];
   char password[13];
+  char status[32];
 };
 
 class WifiSetup {
@@ -69,10 +70,13 @@ class WifiSetup {
     // GET and POST handlers can advance activityAt or testedAt while serving a request.
     const unsigned long now = millis();
     if (testing && now - testedAt >= 1000 && WiFi.status() == WL_CONNECTED && WiFi.SSID() == candidate.ssid) {
-      if (testingPair && !verifyPairing()) {
-        result = "Da vao Wi-Fi nhung chua ghep duoc. Kiem tra ma ghep va bao ky thuat vien kiem tra may chu.";
+      const int pairingStatus = testingPair ? verifyPairing() : 200;
+      if (pairingStatus != 200) {
+        const bool invalidCode = pairingStatus == 401 || pairingStatus == 403;
+        result = invalidCode ? "Ma ghep bi tu choi. Hay lay ma moi trong ung dung."
+          : "Da vao Wi-Fi nhung chua ghep duoc. Kiem tra may chu va thu lai.";
         testing = false;
-        reconnect();
+        returnToSetup(invalidCode ? "MA GHEP BI TU CHOI" : "CHUA GHEP DUOC MAY CHU");
         return;
       }
       if (storage.putBytes("provisioned", &candidate, sizeof(candidate)) == sizeof(candidate)) {
@@ -80,15 +84,16 @@ class WifiSetup {
         result = "Da luu. ESP32 da ket noi Wi-Fi. Quay lai ung dung de kiem tra kich hoat.";
         closeAt = millis();
         closing = true;
+        updateDisplay("DA KET NOI WI-FI");
       } else {
         result = "Khong ghi duoc bo nho ESP32. Cau hinh cu van duoc giu.";
-        reconnect();
+        returnToSetup("LOI LUU CAU HINH");
       }
       testing = false;
     } else if (testing && now - testedAt >= 25000) {
       testing = false;
       result = "Khong ket noi duoc. Kiem tra ten mang 2.4 GHz va mat khau, roi thu lai.";
-      reconnect();
+      returnToSetup("KIEM TRA WI-FI / MAT KHAU");
     }
 
     const unsigned long afterWork = millis();
@@ -132,6 +137,17 @@ class WifiSetup {
   char formToken[17]{};
   const char* result = "";
 
+  void updateDisplay(const char* status) {
+    strlcpy(portal.status, status, sizeof(portal.status));
+    if (displayQueue) xQueueOverwrite(displayQueue, &portal);
+  }
+
+  void returnToSetup(const char* status) {
+    WiFi.disconnect(false, false);
+    WiFi.mode(WIFI_AP);
+    updateDisplay(status);
+  }
+
   static void copySettings(Settings& target, const char* ssid, const char* password, const char* api) {
     strlcpy(target.ssid, ssid, sizeof(target.ssid));
     strlcpy(target.password, password, sizeof(target.password));
@@ -154,10 +170,10 @@ class WifiSetup {
     return true;
   }
 
-  bool verifyPairing() {
+  int verifyPairing() {
     JsonDocument reply;
     const String api = resolveLanApi(candidate.api, true);
-    if (!api.length()) return false;
+    if (!api.length()) return -1;
     const String endpoint = api + "/device/chargers/" + candidate.id;
     if (enrollmentCode.length() == 48) {
       JsonDocument request;
@@ -165,10 +181,10 @@ class WifiSetup {
       request["deviceKey"] = candidate.key;
       String body;
       serializeJson(request, body);
-      return sendDeviceRequest(endpoint + "/enrollment", "", body, reply) == 200;
+      return sendDeviceRequest(endpoint + "/enrollment", "", body, reply);
     }
     return sendDeviceRequest(endpoint + "/heartbeat", String("Bearer ") + candidate.key,
-      "{\"relayClosed\":false,\"supportsWifiSetup\":true}", reply) == 200;
+      "{\"relayClosed\":false,\"supportsWifiSetup\":true}", reply);
   }
 
   static bool validApi(const String& api) {
@@ -241,19 +257,6 @@ class WifiSetup {
       html += F("<form method=post action=/save><input type=hidden name=token value='");
       html += formToken;
       html += F("'>");
-      const int found = WiFi.scanComplete();
-      if (found > 0) {
-        html += F("<label>Chọn mạng Wi-Fi<select onchange=\"document.getElementById('ssid').value=this.value\">"
-          "<option value=''>Chọn mạng</option>");
-        for (int i = 0; i < found && i < 24; ++i) {
-          const String ssid = WiFi.SSID(i);
-          if (ssid.length()) {
-            const String safe = escapeHtml(ssid);
-            html += String("<option value='") + safe + "'>" + safe + "</option>";
-          }
-        }
-        html += F("</select></label>");
-      }
       html += F("<label>Tên Wi-Fi (2.4 GHz)<input id=ssid name=ssid maxlength=32 required></label>"
         "<label>Mật khẩu Wi-Fi"
         "<input name=password type=password maxlength=64></label>");
@@ -339,6 +342,8 @@ class WifiSetup {
     result = "";
     server.sendHeader("Location", testingPair ? "/?mode=pair" : "/?mode=wifi", true);
     server.send(303);
+    updateDisplay("DANG THU KET NOI WI-FI");
+    WiFi.mode(WIFI_AP_STA);
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(false, false);
     WiFi.begin(candidate.ssid, candidate.password);
@@ -358,11 +363,17 @@ class WifiSetup {
 #endif
     snprintf(formToken, sizeof(formToken), "%08lX%08lX",
       static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
-    WiFi.mode(WIFI_AP_STA);
-    if (!WiFi.softAP(portal.ssid, portal.password, 1, false, 1)) {
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false, false);
+    WiFi.mode(WIFI_AP);
+    const IPAddress setupIp(192, 168, 4, 1);
+    if (!WiFi.softAPConfig(setupIp, setupIp, IPAddress(255, 255, 255, 0)) ||
+        !WiFi.softAP(portal.ssid, portal.password, 1, false, 4)) {
       WiFi.mode(WIFI_STA);
+      reconnect();
       networkUse.store(NetworkUse::Idle);
       disconnectedAt = millis();
+      updateDisplay("LOI KHOI DONG EV-SETUP");
       Serial.println("[wifi-setup] Khong khoi dong duoc diem phat.");
       return;
     }
@@ -384,19 +395,18 @@ class WifiSetup {
     }
     dns.start(53, "*", WiFi.softAPIP());
     server.begin();
-    WiFi.scanNetworks(true);
     portal.active = true;
     activityAt = millis();
-    xQueueOverwrite(displayQueue, &portal);
+    updateDisplay("CHO DIEN THOAI KET NOI");
     Serial.printf("[wifi-setup] %s | 192.168.4.1 | Mat khau tren TFT\n", portal.ssid);
   }
 
   void close() {
     dns.stop();
     server.stop();
-    WiFi.scanDelete();
     WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(true);
+    if (closing) WiFi.setAutoReconnect(true);
+    else reconnect();
     portal = {};
     result = "";
     closing = false;

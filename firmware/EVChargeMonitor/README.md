@@ -94,3 +94,9 @@ Lệnh tắt hiển thị ILI9341 làm màn hình tối. Đèn nền có thể c
 3. Sau khi được duyệt, người gửi bấm **Kích hoạt ESP32**, kết nối điện thoại với Wi-Fi EV‑Setup hiện trên TFT, quay lại app rồi bấm **Mở trang ESP32**. Chọn Wi-Fi tại trạm, nhập mật khẩu và lưu. Link chuyển mã một lần và địa chỉ máy chủ từ cấu hình của hệ thống. Sau khi ESP32 gửi heartbeat, Admin thấy trạng thái vận hành.
 
 Để dùng ở xa, đơn vị vận hành triển khai web/app và API qua HTTPS có tên miền truy cập được từ Internet. Đặt `EV_INSTALL_DEVICE_API_URL` thành URL API HTTPS của thiết bị trong backend. Trong `TelemetryConfig.h` của bản firmware phân phối, khai báo chuỗi PEM chứng chỉ CA gốc phù hợp với máy chủ rồi định nghĩa `EV_DEVICE_CA_CERT` trỏ đến chuỗi đó. ESP32 đồng bộ giờ qua NTP và xác thực chứng chỉ máy chủ. Khi demo trong LAN, có thể đặt URL API HTTP riêng trong `EV_INSTALL_DEVICE_API_URL`. Chỉ kỹ thuật viên cấu hình URL một lần cho hệ thống. Người lắp chọn Wi-Fi và thao tác trên điện thoại.
+
+### Kiểm tra Wi-Fi và xác thực RFID
+
+Trong lúc điện thoại mở trang cấu hình, ESP32 giữ điểm phát ở chế độ AP. Khi bấm lưu, ESP32 thử kết nối mạng 2,4 GHz và radio có thể đổi kênh. Nếu điện thoại rời EV-Setup lúc này, xem kết quả trên TFT. Trên điện thoại, chọn giữ kết nối nếu hệ điều hành báo mạng EV-Setup không có Internet. Nhập đúng tên mạng 2,4 GHz và mật khẩu trong trang cấu hình.
+
+TFT hiển thị trạng thái thử Wi-Fi, Wi-Fi đã kết nối, lỗi mã ghép hoặc lỗi kết nối máy chủ. Nếu quẹt thẻ mà backend chưa trả lời, TFT báo quá hạn sau khoảng 12 giây. Chờ trạng thái cuối rồi thử lại. Phản hồi cho phép sạc sau thời hạn sẽ được đóng mà relay không cấp điện.

@@ -42,9 +42,14 @@ inline void telemetryWorker(void *) {
   unsigned long lastSessionRequest = millis() - backgroundSessionInterval;
   bool sessionJobWasPending = false;
   bool lastRelayClosed = false;
+  bool wasReady = false;
   for (;;) {
     wifi.tick();
     const unsigned long now = millis();
+    const bool connected = wifi.ready();
+    const bool justConnected = connected && !wasReady;
+    wasReady = connected;
+    if (justConnected) lastSend = now - idleInterval;
     TelemetrySample sample{};
     const bool hasSample = xQueuePeek(telemetryQueue, &sample, 0) == pdTRUE;
     const bool relayChanged = hasSample && sample.relayClosed != lastRelayClosed;
@@ -61,12 +66,19 @@ inline void telemetryWorker(void *) {
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
     }
-    const bool connected = wifi.ready();
     const String api = connected ? resolveLanApi(wifi.apiBase(), refreshAddress) : String();
     if (!api.length()) {
       refreshAddress = true;
       if (heartbeatDue) lastSend = now;
-      if (sessionDue) lastSessionRequest = now;
+      if (sessionDue) {
+        lastSessionRequest = now;
+        StartJob start{};
+        if (ENABLE_BACKEND_SESSIONS && uxQueueMessagesWaiting(stopJobs) == 0 && xQueueReceive(startJobs, &start, 0) == pdTRUE) {
+          StartReply reply{};
+          reply.status = connected ? RFID_BACKEND_UNREACHABLE : RFID_WIFI_UNAVAILABLE;
+          xQueueOverwrite(startReplies, &reply);
+        }
+      }
       if (heartbeatDue) Serial.println(connected ? "[telemetry] Dang tim backend trong mang LAN" : "[telemetry] Dang cho Wi-Fi/cau hinh");
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
@@ -74,12 +86,8 @@ inline void telemetryWorker(void *) {
     refreshAddress = false;
     const String url = api + "/device/chargers/" + wifi.chargerId();
     const String authorization = String("Bearer ") + wifi.deviceKey();
-    if (sessionDue && hasSessionJob) {
-      lastSessionRequest = millis();
-      processSessionRequests(url, authorization);
-    }
-    if (heartbeatDue) lastSend = millis();
     if (heartbeatDue && xQueueReceive(telemetryQueue, &sample, 0) == pdTRUE) {
+      lastSend = millis();
       JsonDocument payload, response;
       payload["relayClosed"] = sample.relayClosed;
       payload["supportsWifiSetup"] = true;
@@ -106,6 +114,10 @@ inline void telemetryWorker(void *) {
           xQueueOverwrite(remoteStops, &command);
         }
       }
+    }
+    if (sessionDue && hasSessionJob && wifi.ready()) {
+      lastSessionRequest = millis();
+      processSessionRequests(url, authorization);
     }
     if (sessionDue && !hasSessionJob && wifi.ready()) {
       lastSessionRequest = millis();
