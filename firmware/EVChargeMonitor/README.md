@@ -97,6 +97,6 @@ Lệnh tắt hiển thị ILI9341 làm màn hình tối. Đèn nền có thể c
 
 ### Kiểm tra Wi-Fi và xác thực RFID
 
-Trong lúc điện thoại mở trang cấu hình, ESP32 giữ điểm phát ở chế độ AP. Khi bấm lưu, ESP32 thử kết nối mạng 2,4 GHz và radio có thể đổi kênh. Nếu điện thoại rời EV-Setup lúc này, xem kết quả trên TFT. Trên điện thoại, chọn giữ kết nối nếu hệ điều hành báo mạng EV-Setup không có Internet. Nhập đúng tên mạng 2,4 GHz và mật khẩu trong trang cấu hình.
+Trong lúc điện thoại mở trang cấu hình, ESP32 giữ điểm phát ở chế độ AP. Khi bấm lưu, ESP32 thử kết nối mạng 2,4 GHz và radio có thể đổi kênh. Nếu điện thoại rời EV-Setup lúc này, xem kết quả trên TFT. Trên điện thoại, chọn giữ kết nối nếu hệ điều hành báo mạng EV-Setup không có Internet. Chọn mạng trong danh sách Wi-Fi 2,4 GHz, rồi nhập mật khẩu. Dùng Quét lại Wi-Fi nếu mạng chưa hiện. Mạng ẩn có thể nhập tên trong ô bên dưới. ESP32 chỉ quét khi mở trang cấu hình hoặc khi người dùng yêu cầu quét lại.
 
-TFT hiển thị trạng thái thử Wi-Fi, Wi-Fi đã kết nối, lỗi mã ghép hoặc lỗi kết nối máy chủ. Nếu quẹt thẻ mà backend chưa trả lời, TFT báo quá hạn sau khoảng 12 giây. Chờ trạng thái cuối rồi thử lại. Phản hồi cho phép sạc sau thời hạn sẽ được đóng mà relay không cấp điện.
+TFT hiển thị trạng thái thử Wi-Fi, Wi-Fi đã kết nối, lỗi mã ghép hoặc lỗi kết nối máy chủ. Nếu quẹt thẻ mà backend chưa trả lời, TFT báo quá hạn sau khoảng 6 giây. Thông báo lỗi ngắn trên TFT tự xóa sau khoảng 4 giây. Trạng thái khóa bảo vệ vẫn theo trạng thái thực của trụ. Chờ trạng thái cuối rồi thử lại. Phản hồi cho phép sạc sau thời hạn sẽ được đóng mà relay không cấp điện.

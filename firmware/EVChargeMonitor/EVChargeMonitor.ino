@@ -95,6 +95,9 @@ void drawStandbyScreen();
 String sessionId;
 String requestedUser;
 unsigned long requestStartedMs = 0;
+constexpr unsigned long ERROR_NOTICE_MS = 4000;
+unsigned long errorNoticeAt = 0;
+bool errorNoticeVisible = false;
 bool waitingAuthorization = false;
 bool authorizationTimeoutShown = false;
 bool waitingSettlement = false;
@@ -216,6 +219,7 @@ void screenHeader(const char* title, uint16_t accent) {
 }
 
 void drawStandbyScreen() {
+  errorNoticeVisible = false;
   tft.fillScreen(ILI9341_BLACK);
   const bool ready = inaOk && !localProtectionLatched;
   screenHeader(ready ? "SAN SANG" : "CAN KIEM TRA", ready ? ILI9341_GREEN : ILI9341_RED);
@@ -237,6 +241,7 @@ void drawStandbyScreen() {
 }
 
 void drawWifiSetupScreen(const WifiSetupDisplay& page) {
+  errorNoticeVisible = false;
   tft.fillScreen(ILI9341_BLACK);
   tft.setTextSize(2);
   tft.setTextColor(ILI9341_CYAN);
@@ -267,6 +272,7 @@ void drawMetricTile(int x, int y, const char* label, const char* unit) {
 }
 
 void drawChargingScreen() {
+  errorNoticeVisible = false;
   tft.fillScreen(ILI9341_BLACK);
   screenHeader("DANG SAC", ILI9341_GREEN);
   drawMetricTile(12, 50, "DIEN AP", "V");
@@ -293,7 +299,9 @@ void updateChargingMetrics(float busV, float currentMa, float powerMw, unsigned 
   tft.printf("Dien nang do: %.4f mWh      ", totalEnergyMWh);
 }
 
-void showNoticeBar(String msg, uint16_t bgColor) {
+void showNoticeBar(String msg, uint16_t bgColor, bool transient) {
+  errorNoticeVisible = transient && (bgColor == ILI9341_RED || bgColor == ILI9341_ORANGE);
+  if (errorNoticeVisible) errorNoticeAt = millis();
   tft.fillRoundRect(10, 195, 300, 24, 5, TFT_PANEL);
   tft.fillRect(10, 198, 3, 18, bgColor);
   tft.setTextColor(ILI9341_WHITE);
@@ -302,7 +310,12 @@ void showNoticeBar(String msg, uint16_t bgColor) {
   tft.print(msg.substring(0, 46));
 }
 
+void showNoticeBar(String msg, uint16_t bgColor) {
+  showNoticeBar(msg, bgColor, true);
+}
+
 void drawStopScreen(String user, unsigned long totalSec, StopReason reason) {
+  errorNoticeVisible = false;
   tft.fillScreen(ILI9341_BLACK);
 
   if (reason == STOP_OVERLOAD) {
@@ -370,6 +383,7 @@ void drawStopScreen(String user, unsigned long totalSec, StopReason reason) {
 }
 
 void drawReceiptScreen(const Receipt& receipt) {
+  errorNoticeVisible = false;
   tft.fillScreen(ILI9341_BLACK);
   screenHeader("HOA DON PHIEN SAC", receipt.dueVnd > 0 ? ILI9341_ORANGE : ILI9341_GREEN);
   tft.setTextColor(ILI9341_WHITE);
@@ -661,7 +675,7 @@ void loop() {
       if (currentMa < NO_LOAD_THRESHOLD_MA) {
         if (noLoadStartMs == 0) {
           noLoadStartMs = now;
-          showNoticeBar("MAT TAI! DANG NGAT...", ILI9341_RED);
+          showNoticeBar("MAT TAI! DANG NGAT...", ILI9341_RED, false);
         } else if (now - noLoadStartMs >= UNPLUG_TIMEOUT_MS) {
           stopChargingSession(STOP_UNPLUGGED);
           return;
@@ -768,6 +782,12 @@ void loop() {
     }
   }
   if (networkUse.load() == NetworkUse::Setup || localStopLatched || ignoreSwitchUntilRelease) return;
+  if (errorNoticeVisible && millis() - errorNoticeAt >= ERROR_NOTICE_MS) {
+    errorNoticeVisible = false;
+    if (isCharging) tft.fillRect(10, 195, 300, 24, ILI9341_BLACK);
+    else if (displayedReceipt.valid) drawReceiptScreen(displayedReceipt);
+    else drawStandbyScreen();
+  }
   if (stopScreenUntil) {
     if (static_cast<int32_t>(now - stopScreenUntil) < 0) return;
     stopScreenUntil = 0;

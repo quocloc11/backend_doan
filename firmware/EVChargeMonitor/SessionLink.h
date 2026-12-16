@@ -8,10 +8,10 @@
 #define ENABLE_BACKEND_SESSIONS 0
 #endif
 
-constexpr unsigned long RFID_AUTH_TIMEOUT_MS = 12000;
+constexpr unsigned long RFID_AUTH_TIMEOUT_MS = 6000;
 constexpr int RFID_WIFI_UNAVAILABLE = -100;
 constexpr int RFID_BACKEND_UNREACHABLE = -101;
-struct StartJob { char uid[64]; char requestId[17]; unsigned long queuedAt; };
+struct StartJob { char uid[64]; char requestId[17]; unsigned long queuedAt; uint8_t attempts; };
 struct StartReply { char sessionId[64]; int status; float energyLimitKwh; };
 struct StopJob { char sessionId[64]; float energyKwh; float voltage; float current; unsigned long elapsedSec; char reason[24]; };
 constexpr size_t MAX_DEVICE_QR_SIZE = 57;
@@ -180,7 +180,7 @@ inline void processSessionRequests(const String& base, const String& auth) {
     result.energyLimitKwh = response["data"]["energyLimitKwh"] | 0.0f;
   } else if (status < 0 || status >= 500 || status == 201) {
     // Retry with the same ID to recover an authorization whose response was lost.
-    if (millis() - start.queuedAt < RFID_AUTH_TIMEOUT_MS) {
+    if (++start.attempts < 3 && millis() - start.queuedAt < RFID_AUTH_TIMEOUT_MS) {
       xQueueOverwrite(startJobs, &start);
       return;
     }

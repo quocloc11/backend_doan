@@ -37,30 +37,38 @@ inline void telemetryWorker(void *) {
   constexpr unsigned long activeInterval = 5000;
   constexpr unsigned long idleInterval = 12000;
   constexpr unsigned long sessionRetryInterval = 5000;
+  constexpr unsigned long startRetryInterval = 350;
   constexpr unsigned long backgroundSessionInterval = 12000;
   unsigned long lastSend = millis() - idleInterval;
   unsigned long lastSessionRequest = millis() - backgroundSessionInterval;
   bool sessionJobWasPending = false;
   bool lastRelayClosed = false;
   bool wasReady = false;
+  bool heartbeatConfirmed = false;
+  unsigned long lastHeartbeatOk = 0;
   for (;;) {
     wifi.tick();
     const unsigned long now = millis();
     const bool connected = wifi.ready();
     const bool justConnected = connected && !wasReady;
     wasReady = connected;
-    if (justConnected) lastSend = now - idleInterval;
+    if (justConnected) {
+      lastSend = now - idleInterval;
+      heartbeatConfirmed = false;
+    }
     TelemetrySample sample{};
     const bool hasSample = xQueuePeek(telemetryQueue, &sample, 0) == pdTRUE;
     const bool relayChanged = hasSample && sample.relayClosed != lastRelayClosed;
     const unsigned long heartbeatInterval = hasSample && sample.relayClosed ? activeInterval : idleInterval;
     const bool heartbeatDue = now - lastSend >= heartbeatInterval ||
       (relayChanged && now - lastSend >= sessionRetryInterval);
-    const bool hasSessionJob = ENABLE_BACKEND_SESSIONS &&
-      (uxQueueMessagesWaiting(startJobs) || uxQueueMessagesWaiting(stopJobs));
+    const bool hasStartJob = ENABLE_BACKEND_SESSIONS && uxQueueMessagesWaiting(startJobs);
+    const bool hasStopJob = ENABLE_BACKEND_SESSIONS && uxQueueMessagesWaiting(stopJobs);
+    const bool hasSessionJob = hasStartJob || hasStopJob;
+    const unsigned long jobInterval = hasStopJob ? sessionRetryInterval
+      : hasStartJob ? startRetryInterval : backgroundSessionInterval;
     const bool sessionDue = ENABLE_BACKEND_SESSIONS &&
-      ((hasSessionJob && !sessionJobWasPending) || now - lastSessionRequest >=
-      (hasSessionJob ? sessionRetryInterval : backgroundSessionInterval));
+      ((hasSessionJob && !sessionJobWasPending) || now - lastSessionRequest >= jobInterval);
     sessionJobWasPending = hasSessionJob;
     if (!heartbeatDue && !sessionDue) {
       vTaskDelay(pdMS_TO_TICKS(20));
@@ -86,6 +94,12 @@ inline void telemetryWorker(void *) {
     refreshAddress = false;
     const String url = api + "/device/chargers/" + wifi.chargerId();
     const String authorization = String("Bearer ") + wifi.deviceKey();
+    const bool startFirst = sessionDue && hasStartJob && !hasStopJob &&
+      heartbeatConfirmed && now - lastHeartbeatOk < 20000;
+    if (startFirst) {
+      lastSessionRequest = millis();
+      processSessionRequests(url, authorization);
+    }
     if (heartbeatDue && xQueueReceive(telemetryQueue, &sample, 0) == pdTRUE) {
       lastSend = millis();
       JsonDocument payload, response;
@@ -104,7 +118,11 @@ inline void telemetryWorker(void *) {
       const int status = sendDeviceRequest(url + "/heartbeat", authorization, body, response);
       Serial.printf("[telemetry] %s HTTP %d\n", wifi.chargerId(), status);
       refreshAddress = status < 0;
-      if (status == 200) lastRelayClosed = sample.relayClosed;
+      if (status == 200) {
+        lastRelayClosed = sample.relayClosed;
+        lastHeartbeatOk = millis();
+        heartbeatConfirmed = true;
+      }
       if (status == 200 && response["data"]["openWifiSetup"] == true) wifi.openFromAdmin();
       if (ENABLE_BACKEND_SESSIONS && status == 200 && response["data"]["stopRequested"] == true) {
         const char* id = response["data"]["sessionId"] | "";
@@ -115,11 +133,7 @@ inline void telemetryWorker(void *) {
         }
       }
     }
-    if (sessionDue && hasSessionJob && wifi.ready()) {
-      lastSessionRequest = millis();
-      processSessionRequests(url, authorization);
-    }
-    if (sessionDue && !hasSessionJob && wifi.ready()) {
+    if (sessionDue && !startFirst && wifi.ready()) {
       lastSessionRequest = millis();
       processSessionRequests(url, authorization);
     }
