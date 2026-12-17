@@ -271,7 +271,7 @@ class WifiSetup {
       request["deviceKey"] = candidate.key;
       String body;
       serializeJson(request, body);
-      const int status = sendDeviceRequest(endpoint + "/enrollment", "", body, reply);
+      const int status = sendDeviceRequest(endpoint + "/enrollment", "", body, reply, 5000, 12000);
       return status == 200 && reply["success"] != true ? 502 : status;
     }
     const int status = sendDeviceRequest(endpoint + "/heartbeat", String("Bearer ") + candidate.key,
@@ -372,11 +372,13 @@ class WifiSetup {
         html += F("'></label><p>Chỉ đổi khi máy chủ trong cùng Wi-Fi đã đổi địa chỉ.</p></details>");
       }
       if (showPair) {
-        html += F("<input id=pair name=pair type=hidden>"
-          "<p id=pair-status role=status>Quét QR ghép trụ từ Admin để tiếp tục.</p>");
+        html += F("<p id=pair-status role=status>Cần mã kích hoạt đã được duyệt để đăng ký trụ.</p>"
+          "<details id=pair-entry><summary>Nhập mã kích hoạt</summary>"
+          "<label>Mã kích hoạt<input id=pair name=pair maxlength=314 autocomplete=off spellcheck=false></label>"
+          "<p>Sao chép mã từ mục Yêu cầu của tôi trong ứng dụng.</p></details>");
       }
       if (paired() && !showPair) html += F("<p><a href='/?mode=pair'>Ghép thiết bị / thay ESP32</a></p>");
-      html += showPair ? F("<button id=save disabled>Save</button></form>") : F("<button>Save</button></form>");
+      html += showPair ? F("<button id=save disabled>Lưu và kết nối</button></form>") : F("<button>Lưu và kết nối</button></form>");
       html += F("<script>"
         "const nets=document.getElementById('networks'),scan=document.getElementById('rescan'),"
         "ssid=document.getElementById('ssid'),note=document.getElementById('scan-status');"
@@ -400,16 +402,23 @@ class WifiSetup {
         "}scan.onclick=()=>loadNetworks(true);loadNetworks();</script>");
       if (showPair) {
         html += F("<script>"
+          "const pair=document.getElementById('pair'),entry=document.getElementById('pair-entry'),"
+          "pairStatus=document.getElementById('pair-status'),save=document.getElementById('save');"
+          "function updatePair(){"
+            "const valid=/^[A-Za-z0-9_-]+:(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{48}\\|https?:\\/\\/[^ ]+\\/api)$/.test(pair.value.trim());"
+            "save.disabled=!valid;"
+            "pairStatus.textContent=valid?'Đã nhận mã kích hoạt. Chọn Wi-Fi rồi bấm Lưu và kết nối.':'Cần mã kích hoạt đã được duyệt để đăng ký trụ.';"
+          "}"
           "let p=new URLSearchParams(location.hash.slice(1)).get('pair');"
           "if(!p){try{p=sessionStorage.getItem('ev.setup.pair');}catch(e){}}"
           "if(p&&p.length<=314){"
-            "document.getElementById('pair').value=p;"
-            "document.getElementById('pair-status').textContent='Đã nhận mã ghép từ Admin.';"
-            "document.getElementById('save').disabled=false;"
+            "pair.value=p;"
             "if(location.hash){"
               "try{sessionStorage.setItem('ev.setup.pair',p);history.replaceState(null,'',location.pathname+location.search);}catch(e){}"
             "}"
-          "}</script>");
+          "}"
+          "pair.oninput=updatePair;updatePair();entry.open=save.disabled;"
+          "</script>");
       }
     }
     server.send(status, "text/html; charset=utf-8", html);
