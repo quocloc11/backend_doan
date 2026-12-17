@@ -59,6 +59,7 @@ function collection(name) {
       id, get: async () => doc(id, data[id]),
       update: async values => writes.push({ name, id, values }),
       set: async values => writes.push({ name, id, values }),
+      delete: async () => { if (records[name]) delete records[name][id]; },
       create: async values => {
         const target = records[name] ||= {};
         assert.equal(target[id], undefined);
@@ -91,6 +92,7 @@ async function runTransaction(callback) {
     update: (ref, value) => operations.push(() => ref.update(value)),
     set: (ref, value) => operations.push(() => ref.set(value)),
     create: (ref, value) => operations.push(() => ref.create(value)),
+    delete: ref => operations.push(() => ref.delete()),
   });
   for (const operation of operations) await operation();
   return result;
@@ -705,13 +707,21 @@ test('only Admin can rename or retire a charger and an open session blocks retir
     assert.equal(writes.at(-1).values.code, 'TRU Moi');
     Object.assign(records.Chargers[id], { activeSessionId: null, status: 'unknown' });
     assert.equal((await request(path, { auth, method: 'DELETE' })).status, 200);
-    assert.equal(writes.at(-1).values.deviceKeyHash, null);
-    Object.assign(records.Chargers[id], writes.at(-1).values);
+    assert.equal(records.Chargers[id], undefined);
+    assert.equal(writes.at(-1).name, 'RetiredChargers');
+    assert.equal(writes.at(-1).values.stationId, 'managed');
+    records.RetiredChargers = { [id]: writes.at(-1).values };
+    const release = await request('/device/chargers/' + id + '/heartbeat', {
+      method: 'POST', auth: 'previous-device-key', body: { relayClosed: false },
+    });
+    assert.equal(release.status, 410);
+    assert.equal((await release.json()).code, 'CHARGER_RELEASED');
     const { data } = await request('/chargers?stationId=managed').then(response => response.json());
     assert.equal(data.some(charger => charger.id === id), false);
-    assert.equal((await request(path + '/device-key', { auth, method: 'POST' })).status, 409);
+    assert.equal((await request(path + '/device-key', { auth, method: 'POST' })).status, 404);
   } finally {
     delete records.Chargers[id];
+    delete records.RetiredChargers;
   }
 });
 

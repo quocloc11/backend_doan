@@ -173,19 +173,23 @@ router.delete('/chargers/:id', async (req, res) => {
   const ref = db.collection('Chargers').doc(req.params.id);
   await db.runTransaction(async tx => {
     const charger = (await tx.get(ref)).data();
-    if (!charger) throw Object.assign(new Error('Không tìm thấy trụ.'), { status: 404 });
-    if (charger.retiredAt) return;
-    requireIdle(charger);
+    const archive = db.collection('RetiredChargers').doc(ref.id);
+    if (!charger) {
+      if ((await tx.get(archive)).exists) return;
+      throw Object.assign(new Error('Không tìm thấy trụ.'), { status: 404 });
+    }
+    if (!charger.retiredAt) requireIdle(charger);
     const neverActivated = !charger.lastSeenAt && !charger.deviceKeyHash && !charger.monitoringOnly;
     const state = deviceState(charger);
-    if (!neverActivated && (state.offline || state.relayClosed !== false)) {
+    if (!charger.retiredAt && !neverActivated && (state.offline || state.relayClosed !== false)) {
       throw Object.assign(new Error('Cần tín hiệu mới xác nhận relay đã ngắt trước khi gỡ trụ.'), { status: 409 });
     }
     const now = new Date();
-    tx.update(ref, {
-      retiredAt: now, retiredBy: req.user.userId, status: 'retired', updatedAt: now,
-      deviceManaged: false, deviceKeyHash: null, enrollment: null, rfidCapture: null, wifiSetupRequestedUntil: null,
+    tx.set(archive, {
+      code: charger.code ?? null, stationId: charger.stationId ?? null,
+      retiredAt: charger.retiredAt ?? now, retiredBy: charger.retiredBy ?? req.user.userId,
     });
+    tx.delete(ref);
   });
   return res.json({ success: true });
 });

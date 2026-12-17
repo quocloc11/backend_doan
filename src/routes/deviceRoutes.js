@@ -26,7 +26,9 @@ router.post('/chargers/:chargerId/enrollment', async (req, res) => {
 
 router.post('/chargers/:chargerId/heartbeat', async (req, res) => {
   if (typeof req.body?.relayClosed !== 'boolean' || !validSensors(req.body)) return res.status(400).json({ message: 'Cần trạng thái relay.' });
-  res.json({ success: true, data: await heartbeat(req.params.chargerId, req.deviceToken, req.body) });
+  const data = await heartbeat(req.params.chargerId, req.deviceToken, req.body);
+  if (data.released) return res.status(410).json({ success: false, code: 'CHARGER_RELEASED' });
+  return res.json({ success: true, data });
 });
 
 router.post('/chargers/:chargerId/start', async (req, res) => {

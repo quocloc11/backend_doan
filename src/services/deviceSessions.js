@@ -56,7 +56,21 @@ function canRecoverOrphan(session, now) {
 async function heartbeat(chargerId, token, reading) {
   const { relayClosed, voltage = null, simulatedVoltage = null, current = null, temperature = null, powerW = null, energyKwh = null, elapsedSec = null } = reading;
   return db.runTransaction(async tx => {
-    const { ref, data } = await registeredCharger(tx, chargerId, token);
+    const ref = chargers().doc(chargerId);
+    const data = (await tx.get(ref)).data();
+    if (typeof token === 'string' && token.length && (!data || data.retiredAt)) {
+      const archive = db.collection('RetiredChargers').doc(chargerId);
+      if (data?.retiredAt) {
+        tx.set(archive, {
+          code: data.code ?? null, stationId: data.stationId ?? null,
+          retiredAt: data.retiredAt, retiredBy: data.retiredBy ?? null,
+        });
+        tx.delete(ref);
+        return { released: true };
+      }
+      if ((await tx.get(archive)).exists) return { released: true };
+    }
+    verifyDevice(data, token);
     const now = new Date();
     const supportsWifiSetup = reading.supportsWifiSetup === true;
     const openWifiSetup = supportsWifiSetup && !data.activeSessionId && relayClosed === false &&

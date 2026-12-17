@@ -63,7 +63,7 @@ async function decideRequest(req, res) {
       if (!station) fail(404, 'Không tìm thấy trạm.');
       const chargers = db.collection('Chargers');
       const existing = await tx.get(chargers.where('stationId', '==', stationId));
-      changes.chargerId = hash([stationId, request.code.toLowerCase()]).slice(0, 24);
+      changes.chargerId = hash([stationId, request.code.toLowerCase(), id]).slice(0, 24);
       if (existing.docs.some(doc => doc.id === changes.chargerId ||
           String(doc.data().code || '').toLowerCase() === request.code.toLowerCase())) {
         fail(409, 'Mã trụ đã tồn tại tại trạm. Kiểm tra tem hoặc từ chối yêu cầu trùng.');

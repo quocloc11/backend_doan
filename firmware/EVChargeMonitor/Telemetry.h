@@ -140,6 +140,13 @@ inline void telemetryWorker(void *) {
       } else {
         transportFailures = 0;
       }
+      if (status == 410 && url.startsWith("https://") &&
+          response["code"] == "CHARGER_RELEASED" && !sample.relayClosed && sample.noLocalSession &&
+          wifi.releasePairing()) {
+        heartbeatConfirmed = false;
+        wasReady = false;
+        continue;
+      }
       if (status == 200) {
         lastRelayClosed = sample.relayClosed;
         lastHeartbeatOk = millis();

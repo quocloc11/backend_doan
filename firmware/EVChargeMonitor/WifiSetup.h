@@ -39,6 +39,10 @@ class WifiSetup {
     strlcpy(current.id, TELEMETRY_CHARGER_ID, sizeof(current.id));
     strlcpy(current.key, TELEMETRY_DEVICE_KEY, sizeof(current.key));
     if (storage.begin("ev_wifi", false)) {
+      if (storage.getBool("released", false)) {
+        current.id[0] = 0;
+        current.key[0] = 0;
+      }
       Settings saved{};
       if (storage.getBytesLength("provisioned") == sizeof(saved) &&
           storage.getBytes("provisioned", &saved, sizeof(saved)) == sizeof(saved) &&
@@ -146,6 +150,22 @@ class WifiSetup {
   const char* apiBase() const { return current.api; }
   const char* chargerId() const { return current.id; }
   const char* deviceKey() const { return current.key; }
+
+  bool releasePairing() {
+    if (sessionStore.getString("activeId", "").length() || sessionStore.getBytesLength("pendingStop") ||
+        sessionStore.getString("pendingStart", "").length()) return false;
+    if (storage.isKey("activateKey") && !storage.remove("activateKey")) return false;
+    if (storage.putBytes("settings", static_cast<const NetworkSettings*>(&current), sizeof(NetworkSettings)) != sizeof(NetworkSettings) ||
+        !storage.putBool("released", true) ||
+        (storage.isKey("provisioned") && !storage.remove("provisioned"))) return false;
+    current.id[0] = 0;
+    current.key[0] = 0;
+    memset(activationKey, 0, sizeof(activationKey));
+    portal.activationCode[0] = 0;
+    activationPolled = false;
+    Serial.println("[commissioning] Da go ghep tru. Dang tao ma lien ket moi.");
+    return true;
+  }
 
   bool setApiFromUsb(const char* value) {
     const bool localChange = localHttpApi(current.api) && localHttpApi(value);
