@@ -20,8 +20,17 @@ if (emulatorHost) {
   const keyPath = process.env.GOOGLE_APPLICATION_CREDENTIALS ||
     (fs.existsSync(legacyKeyPath) ? legacyKeyPath : null);
   let credential = applicationDefault();
-  if (keyPath) {
-    const identity = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
+  const inlineCredentials = process.env.EV_FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (inlineCredentials || keyPath) {
+    let identity;
+    try {
+      identity = JSON.parse(inlineCredentials || fs.readFileSync(keyPath, 'utf8'));
+    } catch {
+      throw new Error('Không đọc được cấu hình service account Firebase.');
+    }
+    if (inlineCredentials && identity?.type !== 'service_account') {
+      throw new Error('EV_FIREBASE_SERVICE_ACCOUNT_JSON phải chứa service account Firebase.');
+    }
     if (identity.type === 'service_account') {
       if (identity.project_id !== process.env.GCLOUD_PROJECT) {
         throw new Error('Tệp service account thuộc project khác book-store-b31a1.');
