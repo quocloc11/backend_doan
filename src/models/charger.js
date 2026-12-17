@@ -28,7 +28,7 @@ async function listChargers(db, { stationId, status }) {
   const query = stationId ? collection.where('stationId', '==', stationId) : collection;
   const snapshot = await query.get();
 
-  const chargers = snapshot.docs.map(doc => {
+  const chargers = snapshot.docs.filter(doc => !doc.data().retiredAt).map(doc => {
     const charger = doc.data();
     const state = deviceState(charger);
     return {
@@ -47,7 +47,7 @@ async function listChargers(db, { stationId, status }) {
   });
   const data = status ? chargers.filter(charger => charger.status === status) : chargers;
 
-  return { data, totalCount: snapshot.size, filteredCount: data.length };
+  return { data, totalCount: chargers.length, filteredCount: data.length };
 }
 
 module.exports = { CHARGERS_COLLECTION, CHARGER_STATUSES, listChargers };

@@ -1,5 +1,6 @@
 const { createEnrollment, requireIdle } = require('../services/deviceEnrollment');
 const { createHash, randomBytes } = require('node:crypto');
+const { deviceState } = require('../models/deviceState');
 const { energyWindow, energyReport } = require('../models/energyReport');
 // src/routes/adminRoutes.js
 const express = require('express');
@@ -54,6 +55,9 @@ router.get('/alerts', async (req, res) => {
 
 router.route('/rfid/capture/:id')
   .post(async (req, res) => {
+    if (process.env.FIRESTORE_MODE === 'cloud') return res.status(410).json({
+      success: false, message: 'Thẻ mới được cấp tại quầy qua đầu đọc USB.',
+    });
     if (!validId(req.params.id)) return res.sendStatus(400);
     const { expiresAt } = await armRfidCapture(req.params.id, req.user.userId);
     res.status(201).json({ success: true, data: { expiresAt } });
@@ -78,6 +82,9 @@ router.get('/rfid', async (req, res) => {
 
 router.post('/rfid', async (req, res) => {
   const { email, rfidUid, captureChargerId } = req.body || {};
+  if (process.env.FIRESTORE_MODE === 'cloud' && captureChargerId !== undefined) {
+    return res.status(410).json({ success: false, message: 'Thẻ mới được cấp tại quầy qua đầu đọc USB.' });
+  }
   if (typeof email !== 'string' || email.trim().length > 254 || !email.trim().includes('@') ||
       (captureChargerId === undefined
         ? (process.env.FIRESTORE_MODE === 'cloud' && req.body?.reader !== 'usb') || typeof rfidUid !== 'string' || !/^(?:[0-9a-f]{2}){2,10}$/i.test(rfidUid.trim())
@@ -104,6 +111,56 @@ router.patch('/rfid/:id', async (req, res) => {
   return res.json({ success: true });
 });
 
+router.get('/charger-directory', async (req, res) => {
+  const chargers = await db.collection('Chargers').get();
+  res.json({ success: true, data: chargers.docs.map(doc => ({
+    id: doc.id, code: doc.data().code, retired: Boolean(doc.data().retiredAt),
+  })) });
+});
+
+router.patch('/chargers/:id', async (req, res) => {
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  if (!validId(req.params.id) || !code || code.length > 40) {
+    return res.status(400).json({ success: false, message: 'Nhập mã trụ từ 1 đến 40 ký tự.' });
+  }
+  const collection = db.collection('Chargers');
+  const ref = collection.doc(req.params.id);
+  await db.runTransaction(async tx => {
+    const charger = (await tx.get(ref)).data();
+    if (!charger || charger.retiredAt) throw Object.assign(new Error('Không tìm thấy trụ đang vận hành.'), { status: 404 });
+    const existing = await tx.get(collection.where('stationId', '==', charger.stationId));
+    const reservedId = createHash('sha256').update(JSON.stringify([charger.stationId, code.toLowerCase()])).digest('hex').slice(0, 24);
+    if (existing.docs.some(doc => doc.id !== ref.id &&
+        (doc.id === reservedId || String(doc.data().code || '').trim().toLowerCase() === code.toLowerCase()))) {
+      throw Object.assign(new Error('Mã trụ đã được dùng trong trạm này.'), { status: 409 });
+    }
+    tx.update(ref, { code, updatedAt: new Date() });
+  });
+  return res.json({ success: true });
+});
+
+router.delete('/chargers/:id', async (req, res) => {
+  if (!validId(req.params.id)) return res.sendStatus(400);
+  const ref = db.collection('Chargers').doc(req.params.id);
+  await db.runTransaction(async tx => {
+    const charger = (await tx.get(ref)).data();
+    if (!charger) throw Object.assign(new Error('Không tìm thấy trụ.'), { status: 404 });
+    if (charger.retiredAt) return;
+    requireIdle(charger);
+    const neverActivated = !charger.lastSeenAt && !charger.deviceKeyHash && !charger.monitoringOnly;
+    const state = deviceState(charger);
+    if (!neverActivated && (state.offline || state.relayClosed !== false)) {
+      throw Object.assign(new Error('Cần tín hiệu mới xác nhận relay đã ngắt trước khi gỡ trụ.'), { status: 409 });
+    }
+    const now = new Date();
+    tx.update(ref, {
+      retiredAt: now, retiredBy: req.user.userId, status: 'retired', updatedAt: now,
+      deviceManaged: false, deviceKeyHash: null, enrollment: null, rfidCapture: null, wifiSetupRequestedUntil: null,
+    });
+  });
+  return res.json({ success: true });
+});
+
 router.post('/chargers/:id/wifi-setup', async (req, res) => {
   if (!validId(req.params.id)) return res.sendStatus(400);
   const data = await requestWifiSetup(req.params.id, req.user.userId);
@@ -115,7 +172,7 @@ router.patch('/chargers/:id/maintenance', async (req, res) => {
   const ref = db.collection('Chargers').doc(req.params.id);
   await db.runTransaction(async tx => {
     const charger = (await tx.get(ref)).data();
-    if (!charger) throw Object.assign(new Error('Không tìm thấy trụ.'), { status: 404 });
+    if (!charger || charger.retiredAt) throw Object.assign(new Error('Không tìm thấy trụ.'), { status: 404 });
     if (!charger.deviceManaged || charger.monitoringOnly === true) throw Object.assign(new Error('Trụ chưa hỗ trợ chặn phiên bằng chế độ bảo trì.'), { status: 409 });
     const status = charger.status === 'maintenance' && req.body.maintenance === false
       ? 'unknown' : charger.status;
@@ -203,6 +260,7 @@ router.post('/chargers/:id/device-key', async (req, res) => {
   const data = await db.runTransaction(async tx => {
     const charger = (await tx.get(ref)).data();
     if (!charger) throw Object.assign(new Error('Không tìm thấy trụ.'), { status: 404 });
+    if (charger.retiredAt) throw Object.assign(new Error('Trụ đã ngừng sử dụng.'), { status: 409 });
     if (charger.activeSessionId || charger.relayClosed === true || ['charging', 'reserved'].includes(charger.status)) {
       throw Object.assign(new Error('Chỉ cấp hoặc đổi khóa khi trụ đã dừng và không còn phiên đang mở.'), { status: 409 });
     }
@@ -234,7 +292,7 @@ router.post('/stations/:id/chargers', async (req, res) => {
     const station = await tx.get(stationRef);
     if (!station.exists) throw Object.assign(new Error('Không tìm thấy trạm.'), { status: 404 });
     const existing = await tx.get(chargers.where('stationId', '==', stationId));
-    if (existing.docs.some(doc => String(doc.data().code || '').toLowerCase() === code.toLowerCase())) {
+    if (existing.docs.some(doc => doc.id === id || String(doc.data().code || '').toLowerCase() === code.toLowerCase())) {
       throw Object.assign(new Error('Mã trụ đã có trong trạm này.'), { status: 409 });
     }
     if (credentials || enrollment) enableDeviceProtocol(tx, stationRef, station.data(), req.body?.enableStation);
@@ -250,6 +308,23 @@ router.post('/stations/:id/chargers', async (req, res) => {
   } });
 });
 
+let reportSnapshot;
+let reportReadUntil = 0;
+
+function readTransactions(paginated) {
+  if (!paginated) return db.collection('Transactions').get();
+  if (reportSnapshot && Date.now() < reportReadUntil) return reportSnapshot;
+  reportReadUntil = Infinity;
+  reportSnapshot = db.collection('Transactions').get().then(snapshot => {
+    reportReadUntil = Date.now() + 10000;
+    return snapshot;
+  }).catch(error => {
+    reportSnapshot = null;
+    throw error;
+  });
+  return reportSnapshot;
+}
+
 router.get('/transaction-report', async (req, res) => {
   const range = amountRange(req.query);
   if (!range) {
@@ -257,9 +332,33 @@ router.get('/transaction-report', async (req, res) => {
   }
   const dates = dateRange(req.query);
   if (!dates) return res.status(400).json({ success: false, message: 'Khoảng ngày báo cáo không hợp lệ.' });
-  const snapshot = await db.collection('Transactions').get();
+  const { page, category, search } = req.query;
+  if (page !== undefined && (typeof page !== 'string' || !/^[1-9]\d{0,7}$/.test(page) ||
+      (category !== undefined && !['chargingConfirmed', 'chargingUnconfirmed', 'topup', 'unknown'].includes(category)) ||
+      (search !== undefined && (typeof search !== 'string' || search.length > 120)))) {
+    return res.status(400).json({ success: false, message: 'Bộ lọc phân trang không hợp lệ.' });
+  }
+  const term = page === undefined ? '' : search?.trim().toLocaleLowerCase('vi-VN') || '';
+  const [snapshot, stations, chargers] = await Promise.all([
+    readTransactions(page !== undefined),
+    term ? db.collection('Stations').get() : null,
+    term ? db.collection('Chargers').get() : null,
+  ]);
+  const report = transactionReport(snapshot.docs, range, dates);
+  if (page !== undefined) {
+    const stationNames = new Map(stations?.docs.map(doc => [doc.id, doc.data().name]));
+    const chargerCodes = new Map(chargers?.docs.map(doc => [doc.id, doc.data().code]));
+    const rows = report.transactions.filter(tx => (!category || tx.category === category) &&
+      (!term || [tx.id, tx.stationId, tx.chargerId, stationNames.get(tx.stationId), chargerCodes.get(tx.chargerId)]
+        .some(value => String(value ?? '').toLocaleLowerCase('vi-VN').includes(term))));
+    const size = 8;
+    const pageCount = Math.max(1, Math.ceil(rows.length / size));
+    const current = Math.min(Number(page), pageCount);
+    report.transactions = rows.slice((current - 1) * size, current * size);
+    report.pagination = { page: current, pageSize: size, pageCount, total: rows.length };
+  }
   res.set('Cache-Control', 'no-store');
-  return res.json({ success: true, data: transactionReport(snapshot.docs, range, dates) });
+  return res.json({ success: true, data: report });
 });
 
 router.get('/charger-requests', (req, res) => listRequests(req, res, true));

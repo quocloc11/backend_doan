@@ -1,3 +1,4 @@
+const { isIP } = require('node:net');
 const { createHash } = require('node:crypto');
 const { db } = require('../config/firebase');
 const { validId } = require('../routes/sessionData');
@@ -60,10 +61,11 @@ async function decideRequest(req, res) {
       if (!station) fail(404, 'Không tìm thấy trạm.');
       const chargers = db.collection('Chargers');
       const existing = await tx.get(chargers.where('stationId', '==', stationId));
-      if (existing.docs.some(doc => String(doc.data().code || '').toLowerCase() === request.code.toLowerCase())) {
+      changes.chargerId = hash([stationId, request.code.toLowerCase()]).slice(0, 24);
+      if (existing.docs.some(doc => doc.id === changes.chargerId ||
+          String(doc.data().code || '').toLowerCase() === request.code.toLowerCase())) {
         fail(409, 'Mã trụ đã tồn tại tại trạm. Kiểm tra tem hoặc từ chối yêu cầu trùng.');
       }
-      changes.chargerId = hash([stationId, request.code.toLowerCase()]).slice(0, 24);
       tx.create(chargers.doc(changes.chargerId), {
         stationId, code: request.code, status: 'unknown', updatedAt: now,
         deviceManaged: true, monitoringOnly: false, installationRequestId: id,
@@ -77,13 +79,17 @@ async function decideRequest(req, res) {
 
 function deviceApiUrl(required = true) {
   const value = process.env.EV_INSTALL_DEVICE_API_URL?.trim();
-  if (!required && !value) return undefined;
+  const publicOnly = process.env.EV_PUBLIC_DEPLOY === '1';
+  if (!required && !publicOnly && !value) return undefined;
   if (/^https?:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?\/api$/i.test(value ?? '') && value.length <= 128) {
     let url;
     try { url = new URL(value); } catch { fail(503, 'Địa chỉ kết nối thiết bị không hợp lệ.'); }
     const host = url.hostname.toLowerCase();
     const local = host.endsWith('.local') || /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(host);
-    if (host !== 'localhost' && !host.startsWith('127.') && (url.protocol === 'https:' || local)) return value;
+    const publicHttps = url.protocol === 'https:' && host.includes('.') && !isIP(host) && !host.endsWith('.local');
+    if (publicOnly ? publicHttps : host !== 'localhost' && !host.startsWith('127.') && (url.protocol === 'https:' || local)) {
+      return value;
+    }
   }
   fail(503, 'Chưa cấu hình địa chỉ kết nối thiết bị. Hãy báo quản trị viên.');
 }
@@ -98,7 +104,7 @@ async function claimRequest(req, res) {
     if (request.status !== 'approved') fail(409, 'Yêu cầu cần được Admin duyệt trước khi kích hoạt.');
     const ref = db.collection('Chargers').doc(request.chargerId);
     const charger = (await tx.get(ref)).data();
-    if (!charger || charger.installationRequestId !== id) fail(404, 'Không tìm thấy trụ đã duyệt.');
+    if (!charger || charger.retiredAt || charger.installationRequestId !== id) fail(404, 'Không tìm thấy trụ đã duyệt.');
     if (charger.deviceKeyHash || charger.enrollment?.redeemedAt) fail(409, 'Trụ đã nhận cấu hình. Liên hệ quản trị viên nếu cần thay ESP32.');
     const apiUrl = deviceApiUrl();
     tx.update(ref, { enrollment: enrollment.record });

@@ -14,6 +14,7 @@ function createEnrollment(adminId) {
 }
 
 function requireIdle(charger) {
+  if (charger.retiredAt) fail(409, 'Trụ đã ngừng sử dụng.');
   if (charger.activeSessionId || charger.relayClosed === true || ['charging', 'reserved'].includes(charger.status)) {
     fail(409, 'Dừng phiên và kiểm tra relay trước khi ghép thiết bị.');
   }

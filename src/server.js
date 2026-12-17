@@ -5,10 +5,16 @@ const dotenv = require('dotenv');
 
 dotenv.config();
 
+if (process.env.EV_PUBLIC_DEPLOY === '1') {
+  const { deviceApiUrl } = require('./services/chargerRequests');
+  deviceApiUrl();
+}
+
 const app = express();
 
 app.use(express.json());
-app.use(cors());
+const webOrigins = process.env.EV_WEB_ORIGINS?.split(',').map(value => value.trim()).filter(Boolean);
+app.use(cors(webOrigins?.length ? { origin: webOrigins } : undefined));
 app.get('/api/health', (req, res) => res.set('Cache-Control', 'no-store').json({ success: true }));
 
 // Gắn các nhóm Routes vào hệ thống tiền tố /api
@@ -54,7 +60,7 @@ app.use((error, req, res, next) => {
 const PORT = process.env.PORT || 5000;
 const server = app.listen(PORT, () => {
   console.log(`🚀 Node.js Backend chuẩn doanh nghiệp đang chạy tại cổng http://localhost:${PORT}`);
-  if (process.env.EV_LAN_DISCOVERY === '1') {
+  if (process.env.EV_LAN_DISCOVERY === '1' && process.env.EV_PUBLIC_DEPLOY !== '1') {
     const stopDiscovery = require('./services/lanDiscovery').advertiseBackend();
     server.once('close', stopDiscovery);
     console.log(`[lan-discovery] http://ev-charge.local:${PORT}/api`);

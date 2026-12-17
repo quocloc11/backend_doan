@@ -667,3 +667,47 @@ test('public health responds and Admin pairing uses the configured HTTPS device 
     else process.env.EV_INSTALL_DEVICE_API_URL = previous;
   }
 });
+
+test('paginated revenue keeps category totals across pages', async () => {
+  const auth = token('admin');
+  const added = Array.from({ length: 11 }, (_, index) => 'pagination-' + index);
+  for (const id of added) records.Transactions[id] = {
+    transaction_type: 'charging', settlement_status: 'confirmed', cost: 100, settled_amount: 100,
+    date: '2026-12-15T10:00:00.000Z', station_id: 'managed',
+  };
+  try {
+    const first = await request('/admin/transaction-report?fromDate=2026-12-15&category=chargingConfirmed&page=1', { auth })
+      .then(response => response.json());
+    const second = await request('/admin/transaction-report?fromDate=2026-12-15&category=chargingConfirmed&page=2', { auth })
+      .then(response => response.json());
+    assert.equal(first.data.transactions.length, 8);
+    assert.equal(first.data.pagination.total, 11);
+    assert.equal(second.data.transactions.length, 3);
+    assert.deepEqual(first.data.categories, second.data.categories);
+    assert.equal(second.data.categories.chargingConfirmed.amount, 1100);
+  } finally {
+    for (const id of added) delete records.Transactions[id];
+  }
+});
+
+test('only Admin can rename or retire a charger and an open session blocks retirement', async () => {
+  const id = 'retire-test-tru';
+  records.Chargers[id] = { code: 'test', stationId: 'managed', status: 'reserved', activeSessionId: 'open-session' };
+  const path = '/admin/chargers/' + id;
+  const auth = token('admin');
+  try {
+    assert.equal((await request(path, { auth: token('u1'), method: 'DELETE' })).status, 403);
+    assert.equal((await request(path, { auth, method: 'DELETE' })).status, 409);
+    assert.equal((await request(path, { auth, method: 'PATCH', body: { code: 'TRU Moi' } })).status, 200);
+    assert.equal(writes.at(-1).values.code, 'TRU Moi');
+    Object.assign(records.Chargers[id], { activeSessionId: null, status: 'unknown' });
+    assert.equal((await request(path, { auth, method: 'DELETE' })).status, 200);
+    assert.equal(writes.at(-1).values.deviceKeyHash, null);
+    Object.assign(records.Chargers[id], writes.at(-1).values);
+    const { data } = await request('/chargers?stationId=managed').then(response => response.json());
+    assert.equal(data.some(charger => charger.id === id), false);
+    assert.equal((await request(path + '/device-key', { auth, method: 'POST' })).status, 409);
+  } finally {
+    delete records.Chargers[id];
+  }
+});
