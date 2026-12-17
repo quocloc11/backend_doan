@@ -25,12 +25,12 @@ function stationMetadata(body) {
 // Search only on submit. Serialize public Nominatim requests per server.
 let addressSearch = Promise.resolve();
 let nextSearchAt = 0;
-function locateAddress(location) {
+function searchAddresses(location, limit) {
   const lookup = addressSearch.then(async () => {
     await new Promise(resolve => setTimeout(resolve, Math.max(0, nextSearchAt - Date.now())));
     nextSearchAt = Date.now() + 1100;
     const url = new URL('/search', process.env.EV_GEOCODER_URL || 'https://nominatim.openstreetmap.org');
-    url.search = new URLSearchParams({ q: location, format: 'jsonv2', countrycodes: 'vn', limit: '1' });
+    url.search = new URLSearchParams({ q: location, format: 'jsonv2', countrycodes: 'vn', limit: String(limit), 'accept-language': 'vi' });
     let matches;
     try {
       const response = await fetch(url, {
@@ -40,17 +40,36 @@ function locateAddress(location) {
       if (!response.ok) throw new Error('Geocoder unavailable');
       matches = await response.json();
     } catch {
-      throw Object.assign(new Error('Dịch vụ bản đồ chưa phản hồi. Vui lòng lưu lại sau.'), { status: 503 });
+      throw Object.assign(new Error('Dịch vụ bản đồ chưa phản hồi. Vui lòng thử lại sau.'), { status: 503 });
     }
-    const latitude = Number(matches?.[0]?.lat);
-    const longitude = Number(matches?.[0]?.lon);
-    if (!stationFields.latitude(latitude) || !stationFields.longitude(longitude)) {
-      throw Object.assign(new Error('Chưa tìm thấy địa chỉ. Hãy nhập số nhà, tên đường, phường và tỉnh/thành phố.'), { status: 400 });
-    }
-    return { latitude, longitude };
+    return (Array.isArray(matches) ? matches : []).flatMap(match => {
+      if (match?.lat == null || match.lon == null) return [];
+      const latitude = Number(match.lat);
+      const longitude = Number(match.lon);
+      const label = typeof match.display_name === 'string' ? match.display_name.trim() : location;
+      return label && label.length <= 300 && stationFields.latitude(latitude) && stationFields.longitude(longitude)
+        ? [{ label, latitude, longitude }] : [];
+    });
   });
   addressSearch = lookup.catch(() => {});
   return lookup;
+}
+
+async function locateAddress(location) {
+  const [result] = await searchAddresses(location, 1);
+  if (!result) {
+    throw Object.assign(new Error('Chưa tìm thấy địa chỉ. Hãy nhập số nhà, tên đường, phường và tỉnh/thành phố.'), { status: 400 });
+  }
+  const { latitude, longitude } = result;
+  return { latitude, longitude };
+}
+
+async function suggestStationAddresses(req, res) {
+  const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (query.length < 3 || query.length > 300) {
+    return res.status(400).json({ success: false, message: 'Nhập tên đường hoặc địa điểm cần tìm.' });
+  }
+  return res.json({ success: true, data: await searchAddresses(query, 5) });
 }
 
 async function getAllStationsAdmin(req, res) {
@@ -115,4 +134,4 @@ async function deleteStation(req, res) {
   return res.json({ success: true });
 }
 
-module.exports = { getAllStationsAdmin, createStation, updateStation, deleteStation };
+module.exports = { getAllStationsAdmin, createStation, updateStation, deleteStation, suggestStationAddresses };

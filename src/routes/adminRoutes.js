@@ -11,7 +11,7 @@ const { amountRange, dateRange, transactionReport } = require('../models/transac
 const { validId, sessionView } = require('./sessionData');
 const { readRevenueReport } = require('../models/revenueDaily');
 const { verifyAdmin, verifyRfidOperator } = require('../middlewares/authMiddleware');
-const { getAllStationsAdmin, createStation, updateStation, deleteStation } = require('../controllers/adminController');
+const { getAllStationsAdmin, createStation, updateStation, deleteStation, suggestStationAddresses } = require('../controllers/adminController');
 
 const { listRequests, decideRequest, deviceApiUrl } = require('../services/chargerRequests');
 
@@ -391,6 +391,7 @@ router.get('/transaction-report', async (req, res) => {
 router.get('/charger-requests', (req, res) => listRequests(req, res, true));
 router.get('/stations/:stationId/charger-requests', (req, res) => listRequests(req, res));
 router.post('/stations/:stationId/charger-requests/:id/decision', decideRequest);
+router.get('/stations/address-search', suggestStationAddresses);
 router.get('/stations', getAllStationsAdmin);
 router.post('/stations', createStation);
 router.put('/stations/:id', updateStation);
