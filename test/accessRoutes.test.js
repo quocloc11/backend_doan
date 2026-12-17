@@ -549,17 +549,20 @@ test('admin can create a station from an address without entering coordinates', 
   }
 });
 
-test('cloud admin links a card at the USB counter without a charger capture', async () => {
+test('cloud issuance requires a counter account and a USB scan', async () => {
   const previous = process.env.FIRESTORE_MODE;
   process.env.FIRESTORE_MODE = 'cloud';
+  records.Users.counterUsb = { email: 'usb@example.invalid', role: 'counter' };
   const body = { email: 'other@example.invalid', rfidUid: 'AABB2244', reader: 'usb' };
   try {
     assert.equal((await request('/admin/rfid', { method: 'POST', auth: token('u1'), body })).status, 403);
-    assert.equal((await request('/admin/rfid', { method: 'POST', auth: token('admin'), body })).status, 200);
+    assert.equal((await request('/admin/rfid', { method: 'POST', auth: token('admin'), body })).status, 403);
+    assert.equal((await request('/admin/rfid', { method: 'POST', auth: token('counterUsb'), body })).status, 200);
     assert.equal(writes.at(-1).values.rfid_uid, 'AABB2244');
-    assert.equal(writes.at(-1).values.linked_by, 'admin');
+    assert.equal(writes.at(-1).values.linked_by, 'counterUsb');
     assert.equal(writes.at(-1).values.user_id, 'u2');
   } finally {
+    delete records.Users.counterUsb;
     if (previous === undefined) delete process.env.FIRESTORE_MODE;
     else process.env.FIRESTORE_MODE = previous;
   }

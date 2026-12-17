@@ -69,7 +69,13 @@ async function suggestStationAddresses(req, res) {
   if (query.length < 3 || query.length > 300) {
     return res.status(400).json({ success: false, message: 'Nhập tên đường hoặc địa điểm cần tìm.' });
   }
-  return res.json({ success: true, data: await searchAddresses(query, 5) });
+  const matches = await searchAddresses(query, 5);
+  if (matches.length) return res.json({ success: true, data: matches });
+  const street = query.replace(/^\d+[\w/.-]*\s+/, '');
+  const broader = /gò vấp|thủ đức/i.test(street) && !/hồ chí minh|hcm/i.test(street)
+    ? street + ', Thành phố Hồ Chí Minh' : street;
+  const nearby = broader === query ? [] : await searchAddresses(broader, 5);
+  return res.json({ success: true, data: nearby.map(match => ({ ...match, approximate: true })) });
 }
 
 async function getAllStationsAdmin(req, res) {

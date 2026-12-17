@@ -81,6 +81,9 @@ router.get('/rfid', verifyRfidOperator, async (req, res) => {
 });
 
 router.post('/rfid', verifyRfidOperator, async (req, res) => {
+  if (process.env.FIRESTORE_MODE === 'cloud' && req.user.role !== 'counter') {
+    return res.status(403).json({ success: false, message: 'Đăng nhập bằng tài khoản nhân viên quầy để cấp thẻ.' });
+  }
   const { email, rfidUid, captureChargerId } = req.body || {};
   const usbOnly = process.env.FIRESTORE_MODE === 'cloud' || req.user.role === 'counter';
   if (usbOnly && captureChargerId !== undefined) {
