@@ -52,7 +52,8 @@ inline int sendDeviceRequest(const String& url, const String& authorization,
   WiFiClient localClient;
   WiFiClientSecure secureClient;
   WiFiClient* client = &localClient;
-  if (url.startsWith("https://")) {
+  const bool usesTls = url.startsWith("https://");
+  if (usesTls) {
 #ifdef EV_DEVICE_CA_CERT
     static bool ntpStarted = false;
     if (!ntpStarted) {
@@ -79,7 +80,29 @@ inline int sendDeviceRequest(const String& url, const String& authorization,
   http.addHeader("Content-Type", "application/json");
   if (authorization.length()) http.addHeader("Authorization", authorization);
   const int status = body.length() ? http.POST(body) : http.GET();
-  if (status < 0) Serial.printf("[http] %d %s\n", status, HTTPClient::errorToString(status).c_str());
+  if (status < 0) {
+    Serial.printf("[http] %d %s\n", status, HTTPClient::errorToString(status).c_str());
+    if (usesTls && status == HTTPC_ERROR_CONNECTION_REFUSED) {
+      char detail[160]{};
+      const int tlsError = secureClient.lastError(detail, sizeof(detail));
+      if (tlsError != 0) {
+        Serial.printf("[https] TLS %d: %s\n", tlsError, detail);
+      } else {
+        int hostEnd = url.indexOf('/', 8);
+        if (hostEnd < 0) hostEnd = url.length();
+        const int portOffset = url.indexOf(':', 8);
+        if (portOffset >= 0 && portOffset < hostEnd) hostEnd = portOffset;
+        const String host = url.substring(8, hostEnd);
+        IPAddress address;
+        if (WiFi.hostByName(host.c_str(), address)) {
+          Serial.printf("[https] DNS %s -> %s; khong mo duoc ket noi HTTPS.\n",
+            host.c_str(), address.toString().c_str());
+        } else {
+          Serial.printf("[https] Khong phan giai DNS cho %s.\n", host.c_str());
+        }
+      }
+    }
+  }
   if (status >= 200 && status < 500) deserializeJson(reply, http.getString());
   http.end();
   return status;
