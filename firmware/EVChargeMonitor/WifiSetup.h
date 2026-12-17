@@ -78,7 +78,13 @@ class WifiSetup {
       setupNoticeActive = false;
       updateDisplay("CHO DIEN THOAI KET NOI");
     }
-    if (testing && now - testedAt >= 1000 && WiFi.status() == WL_CONNECTED && WiFi.SSID() == candidate.ssid) {
+    if (testing && !connectionStarted && now - testedAt >= 750) {
+      // Let the browser receive the redirect before STA association can move the AP channel.
+      connectionStarted = true;
+      testedAt = now;
+      WiFi.begin(candidate.ssid, candidate.password);
+    }
+    if (testing && connectionStarted && now - testedAt >= 1000 && WiFi.status() == WL_CONNECTED && WiFi.SSID() == candidate.ssid) {
       const bool checkingApi = strcmp(candidate.api, current.api) != 0;
       const int pairingStatus = testingPair || checkingApi ? verifyPairing() : 200;
       if (pairingStatus != 200) {
@@ -102,14 +108,14 @@ class WifiSetup {
         returnToSetup("LOI LUU CAU HINH");
       }
       testing = false;
-    } else if (testing && now - testedAt >= 25000) {
+    } else if (testing && connectionStarted && now - testedAt >= 25000) {
       testing = false;
       result = "Khong ket noi duoc. Kiem tra ten mang 2.4 GHz va mat khau, roi thu lai.";
       returnToSetup("KIEM TRA WI-FI / MAT KHAU");
     }
 
     const unsigned long afterWork = millis();
-    if (closing && afterWork - closeAt >= 10000) {
+    if (closing && afterWork - closeAt >= 20000) {
       Serial.println("[wifi-setup] Dong diem phat sau khi luu cau hinh.");
       close();
     } else if (!closing && !testing && !scanning && afterWork - activityAt >= 600000) {
@@ -182,6 +188,7 @@ class WifiSetup {
   const char* result = "";
   String scannedNetworks;
   bool scanning = false;
+  bool connectionStarted = false;
   bool setupNoticeActive = false;
   unsigned long setupNoticeAt = 0;
 
@@ -192,7 +199,6 @@ class WifiSetup {
 
   void returnToSetup(const char* status) {
     WiFi.disconnect(false, false);
-    WiFi.mode(WIFI_AP);
     updateDisplay(status);
     setupNoticeAt = millis();
     setupNoticeActive = true;
@@ -216,7 +222,6 @@ class WifiSetup {
     scannedNetworks = "";
     serializeJson(list, scannedNetworks);
     WiFi.scanDelete();
-    WiFi.mode(WIFI_AP);
     scanning = false;
   }
 
@@ -226,9 +231,7 @@ class WifiSetup {
     server.sendHeader("Cache-Control", "no-store");
     if (testing || closing) { server.send(409); return; }
     if (!scanning && (!scannedNetworks.length() || server.hasArg("refresh"))) {
-      WiFi.mode(WIFI_AP_STA);
       if (WiFi.scanNetworks(true, false, false, 120) != WIFI_SCAN_RUNNING) {
-        WiFi.mode(WIFI_AP);
         server.send(503);
         return;
       }
@@ -360,8 +363,8 @@ class WifiSetup {
       html += F("<form method=post action=/save><input type=hidden name=token value='");
       html += formToken;
       html += F("'>");
-      html += F("<label>Mạng Wi-Fi 2.4 GHz<select id=networks><option value=''>Đang tìm mạng...</option></select></label>"
-        "<button type=button id=rescan>Quét lại Wi-Fi</button><p id=scan-status role=status></p>"
+      html += F("<label>Mạng Wi-Fi 2.4 GHz<select id=networks><option value=''>Bấm Quét Wi-Fi để xem danh sách</option></select></label>"
+        "<button type=button id=rescan>Quét Wi-Fi</button><p id=scan-status role=status></p>"
         "<label>Tên mạng (nếu mạng bị ẩn)<input id=ssid name=ssid maxlength=32 required></label>"
         "<label>Mật khẩu Wi-Fi"
         "<input name=password type=password maxlength=64></label>");
@@ -399,7 +402,7 @@ class WifiSetup {
             "nets.value=ssid.value;note.textContent=names.length?'':'Không tìm thấy mạng. Thử quét lại.';"
           "}catch(e){note.textContent='Chưa tải được danh sách. Hãy quét lại.';}"
           "finally{scan.disabled=false;}"
-        "}scan.onclick=()=>loadNetworks(true);loadNetworks();</script>");
+        "}scan.onclick=()=>loadNetworks(true);</script>");
       if (showPair) {
         html += F("<script>"
           "const pair=document.getElementById('pair'),entry=document.getElementById('pair-entry'),"
@@ -490,15 +493,13 @@ class WifiSetup {
     copySettings(candidate, ssid.c_str(), password.c_str(), api.c_str());
     activityAt = testedAt = millis();
     testing = true;
+    connectionStarted = false;
     result = "";
     server.sendHeader("Location", testingPair ? "/?mode=pair" : "/?mode=wifi", true);
     server.send(303);
     setupNoticeActive = false;
     updateDisplay("DANG THU KET NOI WI-FI");
-    WiFi.mode(WIFI_AP_STA);
-    WiFi.setAutoReconnect(false);
     WiFi.disconnect(false, false);
-    WiFi.begin(candidate.ssid, candidate.password);
   }
 
   void open() {
@@ -517,7 +518,7 @@ class WifiSetup {
       static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(false, false);
-    WiFi.mode(WIFI_AP);
+    WiFi.mode(WIFI_AP_STA);
     const IPAddress setupIp(192, 168, 4, 1);
     if (!WiFi.softAPConfig(setupIp, setupIp, IPAddress(255, 255, 255, 0)) ||
         !WiFi.softAP(portal.ssid, portal.password, 1, false, 4)) {
