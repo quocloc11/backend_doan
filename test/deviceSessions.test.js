@@ -599,3 +599,29 @@ test('cancelling a lost start reply clears an unpowered reservation and prevents
   await assert.rejects(cancelStartRequest('first', secret, 'next-attempt'), /đã cấp điện/);
   assert.equal(documents.Chargers.first.activeSessionId, next.sessionId);
 });
+
+test('idle device recovers stale reservations and measured sessions it no longer remembers', async () => {
+  const idle = { relayClosed: false, noLocalSession: true };
+  const recovery = { ...idle, reason: 'device_recovery' };
+  const { sessionId } = await startSession('first', secret, 'CARD01', 'existing-reservation');
+  assert.equal((await heartbeat('first', secret, idle)).recoverSessionId, undefined);
+  await assert.rejects(stopSession('first', secret, sessionId, recovery), /chưa đủ điều kiện/i);
+  documents.ChargingSessions[sessionId].updatedAt = new Date(Date.now() - 31000);
+  assert.equal((await heartbeat('first', secret, { relayClosed: false })).recoverSessionId, undefined);
+  assert.equal((await heartbeat('first', secret, idle)).recoverSessionId, sessionId);
+  assert.equal((await stopSession('first', secret, sessionId, recovery)).status, 'interrupted');
+  assert.equal(documents.ChargingUserLocks.user, undefined);
+  assert.equal(documents.Users.user.wallet_balance, 20000);
+  assert.equal(documents.Transactions, undefined);
+
+  const second = await startSession('first', secret, 'CARD01', 'existing-charging');
+  assert.equal((await heartbeat('first', secret, { ...idle, relayClosed: true, energyKwh: 0.5, elapsedSec: 90 })).recoverSessionId, undefined);
+  documents.ChargingSessions[second.sessionId].updatedAt = new Date(Date.now() - 31000);
+  await assert.rejects(stopSession('first', secret, second.sessionId, recovery), /chưa đủ điều kiện/i);
+  assert.equal((await heartbeat('first', secret, idle)).recoverSessionId, second.sessionId);
+  const closed = await stopSession('first', secret, second.sessionId, recovery);
+  assert.equal(closed.receipt.energyKwh, 0.5);
+  assert.equal(documents.Users.user.wallet_balance, 18000);
+  assert.deepEqual(await stopSession('first', secret, second.sessionId, recovery), closed);
+  assert.equal(documents.Users.user.wallet_balance, 18000);
+});

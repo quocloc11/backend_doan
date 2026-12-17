@@ -15,7 +15,7 @@ constexpr int RFID_BACKEND_UNREACHABLE = -101;
 constexpr int RFID_LAN_NAME_UNRESOLVED = -102;
 constexpr int RFID_BACKEND_READ_TIMEOUT = -103;
 struct StartJob { char uid[64]; char requestId[17]; unsigned long queuedAt; uint8_t attempts; };
-struct StartReply { char sessionId[64]; int status; float energyLimitKwh; bool uncertain; };
+struct StartReply { char sessionId[64]; int status; float energyLimitKwh; bool uncertain; bool orphaned; };
 struct StartCancellation { char requestId[17]; };
 struct StopJob { char sessionId[64]; float energyKwh; float voltage; float current; unsigned long elapsedSec; char reason[24]; };
 constexpr size_t MAX_DEVICE_QR_SIZE = 57;
@@ -35,7 +35,7 @@ struct Receipt {
   bool startCancelled;
 };
 static QueueHandle_t startJobs, startReplies, stopJobs, stopReplies, remoteStops, receiptQueries, receiptUpdates, recoveryQueries;
-static QueueHandle_t startCancellations;
+static QueueHandle_t startCancellations, orphanRecoveryCommands;
 static Preferences sessionStore;
 static std::atomic<int> settlementHttpStatus{0};
 
@@ -179,7 +179,8 @@ inline void processSessionRequests(const String& base, const String& auth) {
   if (xQueuePeek(recoveryQueries, &recovery, 0) == pdTRUE) {
     JsonDocument reply;
     const int status = sendDeviceRequest(base + "/sessions/" + recovery.sessionId + "/stop", auth,
-      "{\"relayClosed\":false,\"reason\":\"device_recovery\"}", reply, 5000);
+      recovery.orphaned ? "{\"relayClosed\":false,\"reason\":\"device_recovery\",\"noLocalSession\":true}"
+                        : "{\"relayClosed\":false,\"reason\":\"device_recovery\"}", reply, 5000);
     settlementHttpStatus.store(status);
     const char* message = reply["message"] | "";
     Serial.printf("[session-recovery] %s HTTP %d %.180s\n", recovery.sessionId, status, message);
@@ -250,6 +251,7 @@ inline bool initSessionLink() {
   if (!sessionStore.begin("evsession", false)) return false;
   startJobs = xQueueCreate(1, sizeof(StartJob));
   startCancellations = xQueueCreate(1, sizeof(StartCancellation));
+  orphanRecoveryCommands = xQueueCreate(1, sizeof(StartReply));
   startReplies = xQueueCreate(1, sizeof(StartReply));
   stopJobs = xQueueCreate(1, sizeof(StopJob));
   stopReplies = xQueueCreate(1, sizeof(Receipt));
@@ -257,7 +259,7 @@ inline bool initSessionLink() {
   receiptUpdates = xQueueCreate(1, sizeof(Receipt));
   recoveryQueries = xQueueCreate(1, sizeof(StartReply));
   remoteStops = xQueueCreate(1, sizeof(StartReply));
-  if (!startJobs || !startCancellations || !startReplies || !stopJobs || !stopReplies || !remoteStops || !receiptQueries || !receiptUpdates || !recoveryQueries) return false;
+  if (!startJobs || !startCancellations || !orphanRecoveryCommands || !startReplies || !stopJobs || !stopReplies || !remoteStops || !receiptQueries || !receiptUpdates || !recoveryQueries) return false;
   StopJob pending{};
   if (sessionStore.getBytesLength("pendingStop") == sizeof(pending) &&
       sessionStore.getBytes("pendingStop", &pending, sizeof(pending)) == sizeof(pending)) {

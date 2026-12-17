@@ -649,12 +649,13 @@ void loop() {
   static unsigned long lastIdleTelemetry = 0;
   if (!isCharging && now - lastIdleTelemetry >= 1000) {
     lastIdleTelemetry = now;
+    const bool idleWithoutSession = !waitingAuthorization && !waitingSettlement && sessionId.isEmpty();
     if (inaOk) {
       float voltage = ina1.getBusVoltage_V();
       float currentMa = ina1.getCurrent_mA();
-      queueTelemetry(false, voltage, currentMa / 1000.0f);
+      queueTelemetry(false, voltage, currentMa / 1000.0f, NAN, NAN, 0, idleWithoutSession);
     } else {
-      queueTelemetry(false);
+      queueTelemetry(false, NAN, NAN, NAN, NAN, 0, idleWithoutSession);
     }
   }
 
@@ -749,6 +750,14 @@ void loop() {
       displayedReceipt.valid = false;
       xQueueReset(receiptQueries);
       drawStandbyScreen();
+    }
+    StartReply orphan{};
+    if (xQueueReceive(orphanRecoveryCommands, &orphan, 0) == pdTRUE &&
+        !isCharging && !waitingAuthorization && !waitingSettlement && sessionId.isEmpty() &&
+        networkUse.load() == NetworkUse::Idle) {
+      waitingSettlement = xQueueOverwrite(recoveryQueries, &orphan) == pdTRUE;
+      Serial.printf("[session-recovery] Doi soat phien cu %s\n", orphan.sessionId);
+      if (!localStopLatched) showNoticeBar("DANG DOI SOAT PHIEN CU", ILI9341_ORANGE);
     }
     StartReply command{};
     if (xQueueReceive(remoteStops, &command, 0) == pdTRUE && sessionId == command.sessionId && isCharging) {

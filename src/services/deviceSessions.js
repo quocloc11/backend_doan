@@ -44,6 +44,14 @@ function persistChargerHeartbeat(tx, ref, previous, next, now) {
   tx.update(ref, { ...next, lastSeenAt: now, updatedAt: now });
 }
 
+const ORPHANED_SESSION_GRACE_MS = 30000;
+
+function canRecoverOrphan(session, now) {
+  if (!session || !['active', 'charging'].includes(session.status)) return false;
+  const activityAt = Date.parse(timestamp(session.updatedAt ?? session.authorizedAt));
+  return Number.isFinite(activityAt) && now.getTime() - activityAt >= ORPHANED_SESSION_GRACE_MS;
+}
+
 async function heartbeat(chargerId, token, reading) {
   const { relayClosed, voltage = null, simulatedVoltage = null, current = null, temperature = null, powerW = null, energyKwh = null, elapsedSec = null } = reading;
   return db.runTransaction(async tx => {
@@ -83,7 +91,9 @@ async function heartbeat(chargerId, token, reading) {
         ...(session.status === 'active' ? { status: 'charging', startedAt: now } : {}) });
     }
     persistChargerHeartbeat(tx, ref, data, { relayClosed, voltage, simulatedVoltage, current, temperature, powerW, status, ...wifiChanges }, now);
-    return { sessionId, stopRequested: Boolean(session?.stopRequestedAt) || budgetReached || status === 'faulted' || (relayClosed && !sessionId), ...wifiCommand };
+    const recoverSessionId = reading.noLocalSession === true && relayClosed === false &&
+      session?.chargerId === chargerId && canRecoverOrphan(session, now) ? sessionId : null;
+    return { sessionId, ...(recoverSessionId ? { recoverSessionId } : {}), stopRequested: Boolean(session?.stopRequestedAt) || budgetReached || status === 'faulted' || (relayClosed && !sessionId), ...wifiCommand };
   });
 }
 
@@ -299,6 +309,24 @@ async function stopSession(chargerId, token, sessionId, reading) {
     if (reading.relayClosed !== false) fail(409, 'Chưa xác nhận relay đã ngắt.');
     const recovering = reading.reason === 'device_recovery';
     if (recovering) {
+      const orphaned = reading.noLocalSession === true;
+      if (orphaned && (data.relayClosed !== false || !canRecoverOrphan(session, new Date()))) {
+        fail(409, 'Chưa đủ điều kiện đối soát phiên mất dấu.');
+      }
+      const unstarted = orphaned && session.status === 'active' && !session.startedAt &&
+        (session.energyKwh == null || session.energyKwh === 0) &&
+        (session.elapsedSec == null || session.elapsedSec === 0);
+      if (unstarted) {
+        const lockRef = locks().doc(session.userId);
+        const lock = (await tx.get(lockRef)).data();
+        const now = new Date();
+        const closed = { status: 'interrupted', reason: 'unstarted_cancelled', endedAt: now, updatedAt: now };
+        tx.update(sessionRef, closed);
+        tx.update(ref, { activeSessionId: null, updatedAt: now,
+          status: data.status === 'faulted' ? 'faulted' : data.maintenance ? 'maintenance' : 'available' });
+        if (lock?.sessionId === sessionId) tx.delete(lockRef);
+        return stopResponse(sessionId, { ...session, ...closed });
+      }
       if (session.status !== 'charging' || !Number.isFinite(session.energyKwh) || session.energyKwh < 0) {
         fail(409, 'Phiên gián đoạn chưa có số đo xác thực. Cần Admin đối soát.');
       }

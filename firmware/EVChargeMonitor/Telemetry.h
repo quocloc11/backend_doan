@@ -17,6 +17,7 @@ struct TelemetrySample {
   float powerW;
   float energyKwh;
   unsigned long elapsedSec;
+  bool noLocalSession;
 };
 
 static QueueHandle_t telemetryQueue = nullptr;
@@ -26,9 +27,9 @@ static QueueHandle_t localApiChanges = nullptr;
 static bool forceWifiSetup = false;
 
 inline void queueTelemetry(bool relayClosed, float voltage = NAN, float current = NAN,
-    float powerW = NAN, float energyKwh = NAN, unsigned long elapsedSec = 0) {
+    float powerW = NAN, float energyKwh = NAN, unsigned long elapsedSec = 0, bool noLocalSession = false) {
   if (telemetryQueue == nullptr) return;
-  const TelemetrySample sample{relayClosed, voltage, current, powerW, energyKwh, elapsedSec};
+  const TelemetrySample sample{relayClosed, voltage, current, powerW, energyKwh, elapsedSec, noLocalSession};
   xQueueOverwrite(telemetryQueue, &sample);
 }
 
@@ -120,6 +121,7 @@ inline void telemetryWorker(void *) {
       JsonDocument payload, response;
       payload["relayClosed"] = sample.relayClosed;
       payload["supportsWifiSetup"] = true;
+      if (sample.noLocalSession && networkUse.load() == NetworkUse::Idle) payload["noLocalSession"] = true;
       if (isfinite(sample.voltage)) {
         payload["voltage"] = sample.voltage;
         payload["simulatedVoltage"] = sample.voltage * 70.6f;
@@ -142,6 +144,15 @@ inline void telemetryWorker(void *) {
         lastRelayClosed = sample.relayClosed;
         lastHeartbeatOk = millis();
         heartbeatConfirmed = true;
+      }
+      if (ENABLE_BACKEND_SESSIONS && status == 200) {
+        const char* recoverId = response["data"]["recoverSessionId"] | "";
+        StartReply recovery{};
+        if (*recoverId && strlen(recoverId) < sizeof(recovery.sessionId)) {
+          strlcpy(recovery.sessionId, recoverId, sizeof(recovery.sessionId));
+          recovery.orphaned = true;
+          xQueueOverwrite(orphanRecoveryCommands, &recovery);
+        }
       }
       if (status == 200 && response["data"]["openWifiSetup"] == true) wifi.openFromAdmin();
       if (ENABLE_BACKEND_SESSIONS && status == 200 && response["data"]["stopRequested"] == true) {
