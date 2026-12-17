@@ -107,7 +107,14 @@ Dùng cách này khi trụ đang dùng URL LAN cũ và backend mới dùng cùng
 ID trụ và khóa thiết bị vẫn còn hợp lệ. Chờ trụ ngắt relay và chốt xong phiên.
 Trong `TelemetryConfig.h` hiện tại của trụ, đổi `TELEMETRY_API_BASE` thành
 `https://backend-doan.vercel.app/api`. Khai báo CA khớp với chuỗi chứng chỉ của máy chủ.
-Ví dụ cho endpoint dùng Let's Encrypt:
+Với `backend-doan.vercel.app`, chuỗi WR1 dùng Google Trust Services. Mẫu `TelemetryConfig.vercel.example.h` đã khai báo GTS Root R1:
+
+```cpp
+#include "DeviceCaGoogleTrust.h"
+#define EV_DEVICE_CA_CERT DEVICE_CA_GOOGLE_TRUST
+```
+
+Ví dụ cho endpoint khác dùng Let's Encrypt:
 
 ```cpp
 #include "DeviceCaLetsEncrypt.h"

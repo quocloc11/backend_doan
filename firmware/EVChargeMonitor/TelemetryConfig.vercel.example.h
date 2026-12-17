@@ -1,7 +1,7 @@
 #pragma once
 
-#include "DeviceCaLetsEncrypt.h"
-#define EV_DEVICE_CA_CERT DEVICE_CA_LETS_ENCRYPT
+#include "DeviceCaGoogleTrust.h"
+#define EV_DEVICE_CA_CERT DEVICE_CA_GOOGLE_TRUST
 
 #define ENABLE_BACKEND_SESSIONS 1
 #define EV_SIMPLE_WIFI_SETUP 1
