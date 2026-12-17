@@ -121,9 +121,12 @@ class WifiSetup {
   const char* chargerId() const { return current.id; }
   const char* deviceKey() const { return current.key; }
 
-  bool setLocalApiFromUsb(const char* value) {
-    if (!ready() || !localHttpApi(current.api) || !localHttpApi(value)) {
-      Serial.println("[api-usb] Can Wi-Fi dang ket noi va URL HTTP noi bo co duoi /api.");
+  bool setApiFromUsb(const char* value) {
+    const bool localChange = localHttpApi(current.api) && localHttpApi(value);
+    const bool cloudChange = validApi(value) && String(value).startsWith("https://") &&
+      strcmp(value, TELEMETRY_API_BASE) == 0;
+    if (!ready() || (!localChange && !cloudChange)) {
+      Serial.println("[api-usb] Can Wi-Fi va URL HTTP noi bo hoac HTTPS dung voi TELEMETRY_API_BASE.");
       return false;
     }
     NetworkUse expected = NetworkUse::Idle;
@@ -136,7 +139,7 @@ class WifiSetup {
     JsonDocument reply;
     const String target = resolveLanApi(updated.api, true);
     const int status = target.length() ? sendDeviceRequest(target + "/device/chargers/" + updated.id + "/heartbeat",
-      String("Bearer ") + updated.key, "{\"relayClosed\":false,\"supportsWifiSetup\":true}", reply) : -1;
+      String("Bearer ") + updated.key, "{\"relayClosed\":false,\"supportsWifiSetup\":true}", reply, 5000) : -1;
     const bool reachable = status == 200 && reply["success"] == true;
     const bool saved = reachable && storage.putBytes("provisioned", &updated, sizeof(updated)) == sizeof(updated);
     if (saved) {

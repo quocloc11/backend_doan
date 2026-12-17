@@ -100,3 +100,31 @@ Lệnh tắt hiển thị ILI9341 làm màn hình tối. Đèn nền có thể c
 Trong lúc điện thoại mở trang cấu hình, ESP32 giữ điểm phát ở chế độ AP. Khi bấm lưu, ESP32 thử kết nối mạng 2,4 GHz và radio có thể đổi kênh. Nếu điện thoại rời EV-Setup lúc này, xem kết quả trên TFT. Trên điện thoại, chọn giữ kết nối nếu hệ điều hành báo mạng EV-Setup không có Internet. Chọn mạng trong danh sách Wi-Fi 2,4 GHz, rồi nhập mật khẩu. Dùng Quét lại Wi-Fi nếu mạng chưa hiện. Mạng ẩn có thể nhập tên trong ô bên dưới. ESP32 chỉ quét khi mở trang cấu hình hoặc khi người dùng yêu cầu quét lại.
 
 TFT hiển thị trạng thái thử Wi-Fi, Wi-Fi đã kết nối, lỗi mã ghép hoặc lỗi kết nối máy chủ. Nếu quẹt thẻ mà backend chưa trả lời, TFT báo quá hạn sau khoảng 8 giây. Thông báo lỗi ngắn trên TFT tự xóa sau khoảng 4 giây. Trạng thái khóa bảo vệ vẫn theo trạng thái thực của trụ. Chờ trạng thái cuối rồi thử lại. Phản hồi cho phép sạc sau thời hạn sẽ được đóng mà relay không cấp điện.
+
+### Chuyển trụ đã ghép từ LAN sang HTTPS qua USB
+
+Dùng cách này khi trụ đang dùng URL LAN cũ và backend mới dùng cùng cơ sở dữ liệu,
+ID trụ và khóa thiết bị vẫn còn hợp lệ. Chờ trụ ngắt relay và chốt xong phiên.
+Trong `TelemetryConfig.h` hiện tại của trụ, đổi `TELEMETRY_API_BASE` thành
+`https://backend-doan.vercel.app/api`. Khai báo CA khớp với chuỗi chứng chỉ của máy chủ.
+Ví dụ cho endpoint dùng Let's Encrypt:
+
+```cpp
+#include "DeviceCaLetsEncrypt.h"
+#define EV_DEVICE_CA_CERT DEVICE_CA_LETS_ENCRYPT
+```
+
+Nếu endpoint dùng CA khác, khai báo CA gốc tương ứng. Verify và Upload firmware.
+Cấu hình lưu trong ESP32 vẫn có thể chứa URL LAN. Mở Serial Monitor **115200**,
+chọn **New Line**, đợi ESP32 có Wi-Fi rồi gửi:
+
+```text
+SET_API:https://backend-doan.vercel.app/api
+```
+
+Trụ chỉ chấp nhận URL HTTPS đã khai báo trong firmware và chỉ lưu sau khi nhận
+heartbeat hợp lệ từ backend bằng khóa hiện tại. Nếu báo chưa đồng bộ giờ NTP,
+kiểm tra mạng 2.4 GHz có Internet và cho phép đồng bộ giờ. Nếu backend trả HTTP
+401/403, kiểm tra đúng ID dự án Firestore và dùng luồng ghép lại khi khóa đã đổi.
+Khi Serial in `[api-usb] Da kiem tra va luu ...` và `[telemetry] ... HTTP 200`,
+quẹt thẻ để thử phiên. URL cũ vẫn được giữ nếu kiểm tra HTTPS thất bại.

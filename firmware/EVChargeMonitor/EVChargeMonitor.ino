@@ -150,18 +150,18 @@ void handleStationConfigSerial() {
   cmd.trim();
 
   if (cmd.startsWith("SET_API:")) {
-    if (isCharging || waitingAuthorization) {
-      Serial.println("[api-usb] Cho relay ngat va ngung xac thuc truoc khi doi API.");
+    if (isCharging || waitingAuthorization || waitingSettlement) {
+      Serial.println("[api-usb] Cho relay ngat va phien dong xong truoc khi doi API.");
       return;
     }
     const String value = cmd.substring(8);
-    LocalApiChange change{};
-    if (!localApiChanges || !value.length() || value.length() >= sizeof(change.url)) {
-      Serial.println("[api-usb] Nhap SET_API:http://<IPv4-noi-bo>:5000/api");
+    ApiChange change{};
+    if (!apiChanges || !value.length() || value.length() >= sizeof(change.url)) {
+      Serial.println("[api-usb] Nhap SET_API:<URL API da cau hinh>");
       return;
     }
     strlcpy(change.url, value.c_str(), sizeof(change.url));
-    if (xQueueSend(localApiChanges, &change, 0) != pdTRUE) {
+    if (xQueueSend(apiChanges, &change, 0) != pdTRUE) {
       Serial.println("[api-usb] Dang co yeu cau doi API.");
     }
     return;

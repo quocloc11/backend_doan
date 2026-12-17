@@ -22,8 +22,8 @@ struct TelemetrySample {
 
 static QueueHandle_t telemetryQueue = nullptr;
 static QueueHandle_t wifiSetupDisplay = nullptr;
-struct LocalApiChange { char url[129]; };
-static QueueHandle_t localApiChanges = nullptr;
+struct ApiChange { char url[129]; };
+static QueueHandle_t apiChanges = nullptr;
 static bool forceWifiSetup = false;
 
 inline void queueTelemetry(bool relayClosed, float voltage = NAN, float current = NAN,
@@ -52,9 +52,9 @@ inline void telemetryWorker(void *) {
   unsigned long lastHeartbeatOk = 0;
   for (;;) {
     wifi.tick();
-    LocalApiChange apiChange{};
-    if (localApiChanges && xQueueReceive(localApiChanges, &apiChange, 0) == pdTRUE &&
-        wifi.setLocalApiFromUsb(apiChange.url)) {
+    ApiChange apiChange{};
+    if (apiChanges && xQueueReceive(apiChanges, &apiChange, 0) == pdTRUE &&
+        wifi.setApiFromUsb(apiChange.url)) {
       wasReady = false;
       refreshAddress = true;
     }
@@ -177,7 +177,7 @@ inline void startTelemetry(bool setupRequested) {
   if (!initSessionLink()) return;
   telemetryQueue = xQueueCreate(1, sizeof(TelemetrySample));
   wifiSetupDisplay = xQueueCreate(1, sizeof(WifiSetupDisplay));
-  localApiChanges = xQueueCreate(1, sizeof(LocalApiChange));
+  apiChanges = xQueueCreate(1, sizeof(ApiChange));
   if (!telemetryQueue || !wifiSetupDisplay ||
       xTaskCreate(telemetryWorker, "telemetry", 10240, nullptr, 1, nullptr) != pdPASS) {
     if (wifiSetupDisplay) vQueueDelete(wifiSetupDisplay);

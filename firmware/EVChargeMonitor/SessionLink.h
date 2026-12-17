@@ -60,7 +60,10 @@ inline int sendDeviceRequest(const String& url, const String& authorization,
       ntpStarted = true;
     }
     struct tm now{};
-    if (!getLocalTime(&now, 4000)) return -1;
+    if (!getLocalTime(&now, 4000)) {
+      Serial.println("[https] Chua dong bo gio NTP. Kiem tra Internet cua ESP32.");
+      return -1;
+    }
     secureClient.setCACert(EV_DEVICE_CA_CERT);
     secureClient.setHandshakeTimeout(5);
     client = &secureClient;
