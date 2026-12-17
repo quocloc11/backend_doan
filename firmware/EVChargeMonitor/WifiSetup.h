@@ -54,7 +54,7 @@ class WifiSetup {
       }
     }
     reconnect();
-    if (forceSetup || !paired() || !current.ssid[0] || strcmp(current.ssid, "CHANGE_ME") == 0) open();
+    if (forceSetup || !current.ssid[0] || strcmp(current.ssid, "CHANGE_ME") == 0) open();
   }
 
   void tick() {
@@ -97,12 +97,22 @@ class WifiSetup {
           : invalidCode ? "MA GHEP BI TU CHOI" : "CHUA GHEP DUOC MAY CHU");
         return;
       }
-      if (storage.putBytes("provisioned", &candidate, sizeof(candidate)) == sizeof(candidate)) {
+      const bool wifiOnly = !paired() && !testingPair;
+      const bool saved = wifiOnly
+        ? storage.putBytes("settings", static_cast<const NetworkSettings*>(&candidate), sizeof(NetworkSettings)) == sizeof(NetworkSettings)
+        : storage.putBytes("provisioned", &candidate, sizeof(candidate)) == sizeof(candidate);
+      if (saved) {
         current = candidate;
-        result = "Da luu. ESP32 da ket noi Wi-Fi. Quay lai ung dung de kiem tra kich hoat.";
-        closeAt = millis();
-        closing = true;
-        updateDisplay("DA KET NOI WI-FI");
+        if (wifiOnly) {
+          result = "Đã lưu Wi-Fi. Bạn có thể ghép trụ sau khi có mã kích hoạt.";
+          activityAt = millis();
+          updateDisplay("WI-FI OK - CHO GHEP TRU");
+        } else {
+          result = "Da luu. ESP32 da ket noi Wi-Fi. Quay lai ung dung de kiem tra kich hoat.";
+          closeAt = millis();
+          closing = true;
+          updateDisplay("DA KET NOI WI-FI");
+        }
       } else {
         result = "Khong ghi duoc bo nho ESP32. Cau hinh cu van duoc giu.";
         returnToSetup("LOI LUU CAU HINH");
@@ -340,7 +350,8 @@ class WifiSetup {
       "<title>ESP32 Setup</title><body style='font:17px system-ui;padding:24px;color:#123'>"
       "<h1>ESP32 Setup</h1><p>Kết nối trụ với Wi-Fi của bạn.</p>"
       "<p><a style='display:inline-block;background:#076653;color:white;padding:12px;border-radius:8px' "
-      "href='/?mode=wifi'>Configure WiFi</a></p>");
+      "href='/?mode=wifi'>Kết nối Wi-Fi</a></p>"
+      "<p><a href='/?mode=pair'>Ghép trụ bằng mã kích hoạt</a></p>");
   }
 
   void showPage(int status = 200, bool pairMode = false) {
@@ -352,8 +363,8 @@ class WifiSetup {
       "input,select,button{display:block;box-sizing:border-box;width:100%;padding:12px;"
       "font:inherit;margin-top:6px}button{background:#076653;color:white;border:0;"
       "border-radius:8px}</style>");
-    const bool showPair = pairMode || !paired();
-    html += showPair ? F("<h1>Ghép ESP32</h1>") : F("<h1>Đổi Wi-Fi</h1>");
+    const bool showPair = pairMode;
+    html += showPair ? F("<h1>Ghép ESP32</h1>") : F("<h1>Kết nối Wi-Fi</h1>");
     if (testing) html += F("<meta http-equiv=refresh content=3><p role=status>Đang thử kết nối…</p>");
     else if (*result) html += String("<p role=status>") + result + "</p>";
     if (closing && testingPair) {
@@ -363,12 +374,16 @@ class WifiSetup {
       html += F("<form method=post action=/save><input type=hidden name=token value='");
       html += formToken;
       html += F("'>");
+      if (showPair) html += F("<input type=hidden name=mode value=pair>");
       html += F("<label>Mạng Wi-Fi 2.4 GHz<select id=networks><option value=''>Bấm Quét Wi-Fi để xem danh sách</option></select></label>"
         "<button type=button id=rescan>Quét Wi-Fi</button><p id=scan-status role=status></p>"
-        "<label>Tên mạng (nếu mạng bị ẩn)<input id=ssid name=ssid maxlength=32 required></label>"
-        "<label>Mật khẩu Wi-Fi"
-        "<input name=password type=password maxlength=64></label>");
-      if (!showPair && localHttpApi(current.api)) {
+        "<label>Tên mạng (nếu mạng bị ẩn)<input id=ssid name=ssid maxlength=32 required value='");
+      if (strcmp(current.ssid, "CHANGE_ME") != 0) html += escapeHtml(current.ssid);
+      html += F("'></label><label>Mật khẩu Wi-Fi<input name=password type=password maxlength=64></label>");
+      if (showPair && current.ssid[0] && strcmp(current.ssid, "CHANGE_ME") != 0) {
+        html += F("<p>Nếu dùng lại mạng đã lưu, để trống mật khẩu.</p>");
+      }
+      if (!showPair && paired() && localHttpApi(current.api)) {
         html += F("<details><summary>Cài đặt máy chủ nội bộ</summary>"
           "<label>Địa chỉ API<input name=localApi maxlength=128 value='");
         html += escapeHtml(current.api);
@@ -380,7 +395,8 @@ class WifiSetup {
           "<label>Mã kích hoạt<input id=pair name=pair maxlength=314 autocomplete=off spellcheck=false></label>"
           "<p>Sao chép mã từ mục Yêu cầu của tôi trong ứng dụng.</p></details>");
       }
-      if (paired() && !showPair) html += F("<p><a href='/?mode=pair'>Ghép thiết bị / thay ESP32</a></p>");
+      if (showPair) html += F("<p><a href='/?mode=wifi'>Chỉ kết nối Wi-Fi</a></p>");
+      else html += F("<p><a href='/?mode=pair'>Ghép trụ bằng mã kích hoạt</a></p>");
       html += showPair ? F("<button id=save disabled>Lưu và kết nối</button></form>") : F("<button>Lưu và kết nối</button></form>");
       html += F("<script>"
         "const nets=document.getElementById('networks'),scan=document.getElementById('rescan'),"
@@ -432,7 +448,9 @@ class WifiSetup {
     if (testing || closing) { showPage(409); return; }
     if (scanning) { server.send(409, "text/plain", "Dang quet Wi-Fi. Quay lai va thu luu sau vai giay."); return; }
     const String ssid = server.arg("ssid");
-    const String password = server.arg("password");
+    const bool pairMode = server.arg("mode") == "pair";
+    String password = server.arg("password");
+    if (pairMode && !password.length() && ssid == current.ssid) password = current.password;
     if (!ssid.length() || ssid.length() > 32 || strlen(ssid.c_str()) != ssid.length() || strlen(password.c_str()) != password.length() ||
         (password.length() && (password.length() < 8 || password.length() > 64))) {
       result = "Kiem tra lai ten va mat khau Wi-Fi.";
@@ -454,8 +472,8 @@ class WifiSetup {
         return;
       }
     }
-    testingPair = !paired() || pair.length() > 0;
-    if (!testingPair && server.hasArg("localApi")) {
+    testingPair = pairMode || pair.length() > 0;
+    if (!testingPair && paired() && server.hasArg("localApi")) {
       api = server.arg("localApi");
       api.trim();
       if (!localHttpApi(current.api) || !localHttpApi(api)) {
