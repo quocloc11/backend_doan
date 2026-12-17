@@ -75,7 +75,8 @@ inline void telemetryWorker(void *) {
     const bool heartbeatDue = now - lastSend >= heartbeatInterval ||
       (relayChanged && now - lastSend >= sessionRetryInterval);
     const bool hasStartJob = ENABLE_BACKEND_SESSIONS && uxQueueMessagesWaiting(startJobs);
-    const bool hasStopJob = ENABLE_BACKEND_SESSIONS && uxQueueMessagesWaiting(stopJobs);
+    const bool hasStopJob = ENABLE_BACKEND_SESSIONS &&
+      (uxQueueMessagesWaiting(stopJobs) || uxQueueMessagesWaiting(recoveryQueries));
     const bool hasSessionJob = hasStartJob || hasStopJob;
     const unsigned long jobInterval = hasStopJob ? sessionRetryInterval
       : hasStartJob ? startRetryInterval : backgroundSessionInterval;
@@ -107,9 +108,9 @@ inline void telemetryWorker(void *) {
     refreshAddress = false;
     const String url = api + "/device/chargers/" + wifi.chargerId();
     const String authorization = String("Bearer ") + wifi.deviceKey();
-    const bool startFirst = sessionDue && hasStartJob && !hasStopJob &&
-      heartbeatConfirmed && now - lastHeartbeatOk < 20000;
-    if (startFirst) {
+    const bool sessionFirst = sessionDue && (hasStopJob ||
+      (hasStartJob && heartbeatConfirmed && now - lastHeartbeatOk < 20000));
+    if (sessionFirst) {
       lastSessionRequest = millis();
       processSessionRequests(url, authorization);
     }
@@ -151,7 +152,7 @@ inline void telemetryWorker(void *) {
         }
       }
     }
-    if (sessionDue && !startFirst && wifi.ready()) {
+    if (sessionDue && !sessionFirst && wifi.ready()) {
       lastSessionRequest = millis();
       processSessionRequests(url, authorization);
     }

@@ -265,6 +265,14 @@ async function stopSession(chargerId, token, sessionId, reading) {
     if (finalStates.has(session.status)) return stopResponse(sessionId, session);
     if (data.activeSessionId !== sessionId) fail(409, 'Phiên không còn gắn với trụ.');
     if (reading.relayClosed !== false) fail(409, 'Chưa xác nhận relay đã ngắt.');
+    const recovering = reading.reason === 'device_recovery';
+    if (recovering) {
+      if (session.status !== 'charging' || !Number.isFinite(session.energyKwh) || session.energyKwh < 0) {
+        fail(409, 'Phiên gián đoạn chưa có số đo xác thực. Cần Admin đối soát.');
+      }
+      reading = { ...reading, energyKwh: session.energyKwh, elapsedSec: session.elapsedSec,
+        voltage: session.voltage, current: session.current, temperature: session.temperature };
+    }
 
     const userRef = db.collection('Users').doc(session.userId);
     const user = (await tx.get(userRef)).data();
@@ -289,12 +297,12 @@ async function stopSession(chargerId, token, sessionId, reading) {
     const reason = remoteStop && session.overloadTestRequested === true ? 'overload_test'
       : reading.reason === 'admin_remote' && !remoteStop ? 'user_stop' : reading.reason;
     const faulted = faultReasons.has(reason);
-    const status = faulted ? 'faulted' : remoteStop ? 'stopped' : 'completed';
+    const status = faulted ? 'faulted' : recovering ? 'interrupted' : remoteStop ? 'stopped' : 'completed';
 
     const startTime = session.startedAt && (typeof session.startedAt.toMillis === 'function'
       ? session.startedAt.toMillis() : new Date(session.startedAt).getTime());
     const elapsedSec = Number.isSafeInteger(reading.elapsedSec) && reading.elapsedSec >= 0 ? reading.elapsedSec
-      : Number.isFinite(startTime) ? Math.max(0, Math.round((now.getTime() - startTime) / 1000)) : null;
+      : !recovering && Number.isFinite(startTime) ? Math.max(0, Math.round((now.getTime() - startTime) / 1000)) : null;
 
     if (settledAmount) tx.update(userRef, { wallet_balance: balance - settledAmount });
     tx.create(paymentRef, {
@@ -310,7 +318,7 @@ async function stopSession(chargerId, token, sessionId, reading) {
       ...(paymentStatus === 'paid' ? { paidAt: now } : {}) };
     tx.update(sessionRef, closed);
     tx.update(ref, {
-      status: faulted ? 'faulted' : data.maintenance ? 'maintenance' : 'available',
+      status: faulted || (recovering && data.status === 'faulted') ? 'faulted' : data.maintenance ? 'maintenance' : 'available',
       activeSessionId: null, relayClosed: false, lastSeenAt: now, updatedAt: now,
       voltage: reading.voltage ?? null, simulatedVoltage: null, current: reading.current ?? null, temperature: reading.temperature ?? null, powerW: null,
     });

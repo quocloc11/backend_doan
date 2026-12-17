@@ -564,3 +564,19 @@ test('RFID enrollment captures the first tap without opening a charging session'
   assert.ok(sessionId);
   await assert.rejects(armRfidCapture('first', 'admin'), { status: 409 });
 });
+
+test('device restart settles from the last saved reading and debits once', async () => {
+  const { sessionId } = await startSession('first', secret, 'CARD01');
+  const recovery = { relayClosed: false, reason: 'device_recovery' };
+  await assert.rejects(stopSession('first', secret, sessionId, recovery), /chưa có số đo/);
+  await heartbeat('first', secret, { relayClosed: true, energyKwh: 1, elapsedSec: 90 });
+  await assert.rejects(stopSession('first', secret, sessionId, { ...recovery, relayClosed: true }), /relay/);
+  const result = await stopSession('first', secret, sessionId, recovery);
+  assert.equal(result.status, 'interrupted');
+  assert.equal(result.receipt.energyKwh, 1);
+  assert.equal(result.receipt.elapsedSec, 90);
+  assert.equal(documents.Users.user.wallet_balance, 16000);
+  assert.deepEqual(await stopSession('first', secret, sessionId, recovery), result);
+  assert.equal(documents.Users.user.wallet_balance, 16000);
+  assert.equal(documents.Chargers.first.activeSessionId, null);
+});

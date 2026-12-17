@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include <WiFiClientSecure.h>
 #include <time.h>
+#include <atomic>
 
 #ifndef ENABLE_BACKEND_SESSIONS
 #define ENABLE_BACKEND_SESSIONS 0
@@ -33,6 +34,15 @@ struct Receipt {
 };
 static QueueHandle_t startJobs, startReplies, stopJobs, stopReplies, remoteStops, receiptQueries, receiptUpdates, recoveryQueries;
 static Preferences sessionStore;
+static std::atomic<int> settlementHttpStatus{0};
+
+inline bool confirmsClosedSession(const JsonDocument& response, const char* sessionId) {
+  const char* confirmedId = response["data"]["sessionId"] | "";
+  const char* status = response["data"]["status"] | "";
+  return response["success"] == true && strcmp(confirmedId, sessionId) == 0 &&
+    (strcmp(status, "completed") == 0 || strcmp(status, "stopped") == 0 ||
+     strcmp(status, "faulted") == 0 || strcmp(status, "interrupted") == 0);
+}
 
 inline int sendDeviceRequest(const String& url, const String& authorization,
     const String& body, JsonDocument& reply, uint16_t readTimeoutMs = 1500) {
@@ -141,9 +151,11 @@ inline void processSessionRequests(const String& base, const String& auth) {
     if (isfinite(stop.current)) request["current"] = stop.current;
     String body;
     serializeJson(request, body);
-    int status = sendDeviceRequest(base + "/sessions/" + stop.sessionId + "/stop", auth, body, reply);
-    Serial.printf("[session-stop] HTTP %d\n", status);
-    if (status == 200) {
+    int status = sendDeviceRequest(base + "/sessions/" + stop.sessionId + "/stop", auth, body, reply, 5000);
+    const char* message = reply["message"] | "";
+    Serial.printf("[session-stop] %s HTTP %d %.180s\n", stop.sessionId, status, message);
+    settlementHttpStatus.store(status);
+    if (status == 200 && confirmsClosedSession(reply, stop.sessionId)) {
       xQueueReceive(stopJobs, &stop, 0);
       const Receipt receipt = parseReceipt(reply, stop.sessionId);
       xQueueOverwrite(stopReplies, &receipt);
@@ -154,8 +166,12 @@ inline void processSessionRequests(const String& base, const String& auth) {
   StartReply recovery{};
   if (xQueuePeek(recoveryQueries, &recovery, 0) == pdTRUE) {
     JsonDocument reply;
-    const int status = sendDeviceRequest(base + "/sessions/" + recovery.sessionId + "/receipt", auth, "", reply);
-    if (status == 200) {
+    const int status = sendDeviceRequest(base + "/sessions/" + recovery.sessionId + "/stop", auth,
+      "{\"relayClosed\":false,\"reason\":\"device_recovery\"}", reply, 5000);
+    settlementHttpStatus.store(status);
+    const char* message = reply["message"] | "";
+    Serial.printf("[session-recovery] %s HTTP %d %.180s\n", recovery.sessionId, status, message);
+    if (status == 200 && confirmsClosedSession(reply, recovery.sessionId)) {
       xQueueReceive(recoveryQueries, &recovery, 0);
       const Receipt receipt = parseReceipt(reply, recovery.sessionId);
       xQueueOverwrite(stopReplies, &receipt);

@@ -53,9 +53,11 @@ router.post('/chargers/:chargerId/start', async (req, res) => {
 router.post('/chargers/:chargerId/sessions/:sessionId/stop', async (req, res) => {
   const { chargerId, sessionId } = req.params;
   const reading = req.body || {};
-  if (!validId(sessionId) || Buffer.byteLength(sessionId) > 120 || (reading.relayClosed !== false || !validSensors(reading)) ||
-      typeof reading.energyKwh !== 'number' || !Number.isFinite(reading.energyKwh) || reading.energyKwh < 0 ||
-      (!faultReasons.has(reading.reason) && !['user_stop', 'admin_remote', 'wallet_limit'].includes(reading.reason))) {
+  const recovering = reading.reason === 'device_recovery';
+  const validEnergy = Number.isFinite(reading.energyKwh) && reading.energyKwh >= 0;
+  const validReason = faultReasons.has(reading.reason) || ['user_stop', 'admin_remote', 'wallet_limit'].includes(reading.reason);
+  if (!validId(sessionId) || Buffer.byteLength(sessionId) > 120 || reading.relayClosed !== false || !validSensors(reading) ||
+      (recovering ? reading.energyKwh !== undefined : !validEnergy || !validReason)) {
     return res.status(400).json({ message: 'Cần xác nhận relay đã ngắt, kWh và lý do dừng hợp lệ.' });
   }
   res.json({ success: true, data: await stopSession(chargerId, req.deviceToken, sessionId, reading) });

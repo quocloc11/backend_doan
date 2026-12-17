@@ -116,6 +116,7 @@ bool finalizeBackendSession(const String& id, float energyKwh, const char* reaso
   job.voltage = voltage;
   job.current = current;
   waitingSettlement = true;
+  settlementHttpStatus.store(0);
   if (saveStop(job) != sizeof(job)) Serial.println("[session] Khong luu duoc hang doi vao flash");
   return xQueueOverwrite(stopJobs, &job) == pdTRUE;
 }
@@ -622,15 +623,14 @@ void setup() {
     waitingSettlement = xQueuePeek(stopJobs, &pending, 0) == pdTRUE;
     const String unfinishedId = sessionStore.getString("activeId", "");
     if (!waitingSettlement && unfinishedId.length()) {
-      // Preserve the unfinished ID for inspection. Meter totals from an
-      // interrupted boot cannot be reconstructed reliably.
+      // The backend recovers from the last measurement it has stored.
       waitingSettlement = true;
       StartReply recovery{};
       if (unfinishedId.length() < sizeof(recovery.sessionId)) {
         strlcpy(recovery.sessionId, unfinishedId.c_str(), sizeof(recovery.sessionId));
         xQueueOverwrite(recoveryQueries, &recovery);
       }
-      showNoticeBar("PHIEN CU CAN DOI SOAT", ILI9341_ORANGE);
+      showNoticeBar("DANG KHOI PHUC PHIEN CU", ILI9341_ORANGE);
       Serial.println("[session] Phien bi gian doan sau khi khoi dong; can doi soat.");
     }
   }
@@ -846,7 +846,12 @@ void loop() {
       NetworkUse expected = NetworkUse::Idle;
       if (networkUse.compare_exchange_strong(expected, NetworkUse::Charging)) beginLocalCharge(userId, 0.0f);
     } else if (waitingSettlement) {
-      showNoticeBar("DANG CHO DONG PHIEN CU", ILI9341_ORANGE);
+      const int status = settlementHttpStatus.load();
+      const char* message = status == 409 || status == 404 ? "PHIEN CU CAN ADMIN DOI SOAT"
+        : status == 401 ? "KIEM TRA KHOA THIET BI"
+        : status < 0 || status >= 500 ? "CHUA DONG PHIEN CU - KIEM TRA MANG"
+        : "DANG CHO DONG PHIEN CU";
+      showNoticeBar(message, ILI9341_ORANGE);
     } else if (!waitingAuthorization && startJobs) {
       StartJob job{};
       strlcpy(job.uid, userId.c_str(), sizeof(job.uid));
@@ -867,7 +872,7 @@ void loop() {
     if (userId.equals(activeUser)) {
       stopChargingSession(STOP_NORMAL);
     } else {
-      showNoticeBar("SAI THE! CAN " + activeUser, ILI9341_ORANGE);
+      showNoticeBar("DUNG THE DA MO PHIEN DE DUNG", ILI9341_ORANGE);
     }
   }
 
