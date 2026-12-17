@@ -1,5 +1,7 @@
 const { redeemEnrollment } = require('../services/deviceEnrollment');
 const router = require('express').Router();
+const { pollDeviceActivation } = require('../services/chargerRequests');
+router.post('/commissioning/status', pollDeviceActivation);
 const { validId } = require('./sessionData');
 const { deviceReceipt, heartbeat, startSession, cancelStartRequest, stopSession, reportIdleFault, faultReasons } = require('../services/deviceSessions');
 

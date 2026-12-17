@@ -259,6 +259,21 @@ void drawStandbyScreen() {
   tft.printf("INA219: %s  |  Relay: NGAT", inaOk ? "OK" : "LOI");
 }
 
+void drawActivationCode(const WifiSetupDisplay& page) {
+  tft.fillScreen(ILI9341_BLACK);
+  tft.setTextSize(2);
+  tft.setTextColor(ILI9341_CYAN);
+  tft.setCursor(12, 34);
+  tft.print("DANG KY LAP TRU");
+  tft.setTextColor(ILI9341_WHITE);
+  tft.setTextSize(3);
+  tft.setCursor(12, 94);
+  tft.printf("%.4s-%.4s-%.4s", page.activationCode, page.activationCode + 4, page.activationCode + 8);
+  tft.setTextSize(2);
+  tft.setCursor(12, 154);
+  tft.print(page.status);
+}
+
 void drawWifiSetupScreen(const WifiSetupDisplay& page) {
   errorNoticeVisible = false;
   tft.fillScreen(ILI9341_BLACK);
@@ -570,6 +585,7 @@ void handleLocalStopSwitch() {
     lastScanMs = millis();
     rfid.PCD_AntennaOn();
     if (currentSetupPage.active) drawWifiSetupScreen(currentSetupPage);
+    else if (currentSetupPage.activationCode[0]) drawActivationCode(currentSetupPage);
     else if (displayedReceipt.valid) drawReceiptScreen(displayedReceipt);
     else {
       drawStandbyScreen();
@@ -816,6 +832,7 @@ void loop() {
   }
   if (wifiSetupDisplay && xQueueReceive(wifiSetupDisplay, &currentSetupPage, 0) == pdTRUE) {
     if (currentSetupPage.active) drawWifiSetupScreen(currentSetupPage);
+    else if (currentSetupPage.activationCode[0]) drawActivationCode(currentSetupPage);
     else if (!isCharging) {
       drawStandbyScreen();
       if (currentSetupPage.status[0]) showNoticeBar(currentSetupPage.status, ILI9341_RED);

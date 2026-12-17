@@ -6,6 +6,7 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include <esp_system.h>
+#include <mbedtls/md.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <atomic>
@@ -22,6 +23,7 @@ struct WifiSetupDisplay {
   char ssid[24];
   char password[13];
   char status[32];
+  char activationCode[13];
 };
 
 class WifiSetup {
@@ -64,7 +66,10 @@ class WifiSetup {
     }
     if (!portal.active) {
       const unsigned long now = millis();
-      if (WiFi.status() == WL_CONNECTED) disconnectedAt = now;
+      if (WiFi.status() == WL_CONNECTED) {
+        disconnectedAt = now;
+        if (!paired() && strncmp(current.api, "https://", 8) == 0) pollActivation(now);
+      }
       else if (now - disconnectedAt >= 25000) open();
       return;
     }
@@ -105,7 +110,8 @@ class WifiSetup {
         current = candidate;
         if (wifiOnly) {
           result = "Đã lưu Wi-Fi. Bạn có thể ghép trụ sau khi có mã kích hoạt.";
-          activityAt = millis();
+          closeAt = millis();
+          closing = true;
           updateDisplay("WI-FI OK - CHO GHEP TRU");
         } else {
           result = "Da luu. ESP32 da ket noi Wi-Fi. Quay lai ung dung de kiem tra kich hoat.";
@@ -201,6 +207,68 @@ class WifiSetup {
   bool connectionStarted = false;
   bool setupNoticeActive = false;
   unsigned long setupNoticeAt = 0;
+
+  unsigned long lastActivationPoll = 0;
+  bool activationPolled = false;
+  char activationKey[65]{};
+
+  void pollActivation(unsigned long now) {
+    if (activationPolled && now - lastActivationPoll < 20000) return;
+    activationPolled = true;
+    lastActivationPoll = now;
+    if (sessionStore.getString("activeId", "").length() || sessionStore.getBytesLength("pendingStop") ||
+        sessionStore.getString("pendingStart", "").length()) return;
+    const bool firstDisplay = !activationKey[0];
+    if (firstDisplay) {
+      String savedKey = storage.getString("activateKey", "");
+      if (savedKey.length() != 64) {
+        char key[65]{};
+        for (size_t i = 0; i < 64; i += 8) {
+          snprintf(key + i, 9, "%08lx", static_cast<unsigned long>(esp_random()));
+        }
+        if (storage.putString("activateKey", key) != 64) {
+          updateDisplay("LOI LUU MA LIEN KET");
+          return;
+        }
+        savedKey = key;
+      }
+      strlcpy(activationKey, savedKey.c_str(), sizeof(activationKey));
+    }
+    if (!portal.activationCode[0]) {
+      unsigned char digest[32];
+      if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+          reinterpret_cast<const unsigned char*>(activationKey), 64, digest) != 0) return;
+      for (size_t i = 0; i < 6; ++i) snprintf(portal.activationCode + 2 * i, 3, "%02X", static_cast<unsigned>(digest[i]));
+      updateDisplay("NHAP MA TREN UNG DUNG");
+    }
+    JsonDocument response;
+    const int status = sendDeviceRequest(String(current.api) + "/device/commissioning/status",
+      String("Bearer ") + activationKey, "{}", response, 5000);
+    if (status != 200 || response["success"] != true) return;
+    const String state = response["data"]["status"] | "";
+    if (state == "activated") {
+      const String id = response["data"]["chargerId"] | "";
+      if (!validPair(id, activationKey)) return;
+      candidate = current;
+      strlcpy(candidate.id, id.c_str(), sizeof(candidate.id));
+      strlcpy(candidate.key, activationKey, sizeof(candidate.key));
+      if (storage.putBytes("provisioned", &candidate, sizeof(candidate)) != sizeof(candidate)) return;
+      current = candidate;
+      storage.remove("activateKey");
+      memset(activationKey, 0, sizeof(activationKey));
+      portal.activationCode[0] = 0;
+      updateDisplay("");
+      Serial.println("[commissioning] Da kich hoat tru.");
+    } else if (state == "rejected") {
+      if (storage.remove("activateKey")) {
+        memset(activationKey, 0, sizeof(activationKey));
+        portal.activationCode[0] = 0;
+      }
+      updateDisplay("TU CHOI - DOI MA MOI");
+    } else if (state == "pending" && strcmp(portal.status, "CHO ADMIN DUYET") != 0) {
+      updateDisplay("CHO ADMIN DUYET");
+    }
+  }
 
   void updateDisplay(const char* status) {
     strlcpy(portal.status, status, sizeof(portal.status));

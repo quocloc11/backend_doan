@@ -746,3 +746,40 @@ test('counter can issue and lock USB cards and loses access when revoked', async
     delete records.Users.staff;
   }
 });
+
+test('TFT code binds an approved request to the device and allows response-loss retry', async () => {
+  const { createHash } = require('node:crypto');
+  const key = 'ab'.repeat(32);
+  const digest = createHash('sha256').update(key).digest('hex');
+  const deviceCode = digest.slice(0, 12).toUpperCase();
+  const submit = auth => request('/me/charger-requests', {
+    method: 'POST', auth, body: { stationId: 'managed', code: 'TFT-TEST', deviceCode },
+  });
+  const poll = (auth = key) => request('/device/commissioning/status', { method: 'POST', auth, body: {} });
+  const id = 'device-' + deviceCode;
+  let chargerId;
+  try {
+    assert.equal((await poll(deviceCode)).status, 401);
+    assert.equal((await (await poll()).json()).data.status, 'unregistered');
+    assert.equal((await submit(token('u1'))).status, 201);
+    assert.equal((await submit(token('u2'))).status, 409);
+    assert.equal((await (await poll()).json()).data.status, 'pending');
+    assert.equal((await request('/admin/stations/managed/charger-requests/' + id + '/decision', {
+      method: 'POST', auth: token('admin'), body: { decision: 'approved' },
+    })).status, 200);
+    Object.assign(records.ChargerInstallationRequests[id], writes.at(-1).values);
+    chargerId = records.ChargerInstallationRequests[id].chargerId;
+    assert.equal((await request('/me/charger-requests/' + id + '/claim', { method: 'POST', auth: token('u1') })).status, 409);
+    assert.deepEqual((await (await poll('cd'.repeat(32))).json()).data, { status: 'unregistered' });
+    assert.deepEqual((await (await poll()).json()).data, { status: 'activated', chargerId });
+    assert.equal(writes.at(-2).values.deviceKeyHash, digest);
+    Object.assign(records.Chargers[chargerId], writes.at(-2).values);
+    Object.assign(records.ChargerInstallationRequests[id], writes.at(-1).values);
+    const before = writes.length;
+    assert.deepEqual((await (await poll()).json()).data, { status: 'activated', chargerId });
+    assert.equal(writes.length, before);
+  } finally {
+    if (records.ChargerInstallationRequests) delete records.ChargerInstallationRequests[id];
+    if (chargerId) delete records.Chargers[chargerId];
+  }
+});
