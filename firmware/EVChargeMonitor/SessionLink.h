@@ -15,7 +15,8 @@ constexpr int RFID_BACKEND_UNREACHABLE = -101;
 constexpr int RFID_LAN_NAME_UNRESOLVED = -102;
 constexpr int RFID_BACKEND_READ_TIMEOUT = -103;
 struct StartJob { char uid[64]; char requestId[17]; unsigned long queuedAt; uint8_t attempts; };
-struct StartReply { char sessionId[64]; int status; float energyLimitKwh; };
+struct StartReply { char sessionId[64]; int status; float energyLimitKwh; bool uncertain; };
+struct StartCancellation { char requestId[17]; };
 struct StopJob { char sessionId[64]; float energyKwh; float voltage; float current; unsigned long elapsedSec; char reason[24]; };
 constexpr size_t MAX_DEVICE_QR_SIZE = 57;
 constexpr size_t MAX_DEVICE_QR_BYTES = (MAX_DEVICE_QR_SIZE * MAX_DEVICE_QR_SIZE + 7) / 8;
@@ -31,8 +32,10 @@ struct Receipt {
   uint8_t qrSize;
   uint8_t qrBits[MAX_DEVICE_QR_BYTES];
   bool valid;
+  bool startCancelled;
 };
 static QueueHandle_t startJobs, startReplies, stopJobs, stopReplies, remoteStops, receiptQueries, receiptUpdates, recoveryQueries;
+static QueueHandle_t startCancellations;
 static Preferences sessionStore;
 static std::atomic<int> settlementHttpStatus{0};
 
@@ -139,6 +142,15 @@ inline size_t saveStop(const StopJob& job) {
   return sessionStore.putBytes("pendingStop", &job, sizeof(job));
 }
 
+inline bool queuePendingStartCancellation() {
+  const String pending = sessionStore.getString("pendingStart", "");
+  if (!startCancellations || pending.length() != 16) return false;
+  StartCancellation request{};
+  strlcpy(request.requestId, pending.c_str(), sizeof(request.requestId));
+  settlementHttpStatus.store(0);
+  return xQueueOverwrite(startCancellations, &request) == pdTRUE;
+}
+
 inline void processSessionRequests(const String& base, const String& auth) {
   StopJob stop;
   if (xQueuePeek(stopJobs, &stop, 0) == pdTRUE) {
@@ -179,6 +191,26 @@ inline void processSessionRequests(const String& base, const String& auth) {
     return;
   }
 
+  StartCancellation cancellation{};
+  if (xQueuePeek(startCancellations, &cancellation, 0) == pdTRUE) {
+    JsonDocument payload, reply;
+    payload["requestId"] = cancellation.requestId;
+    payload["relayClosed"] = false;
+    String body;
+    serializeJson(payload, body);
+    const int status = sendDeviceRequest(base + "/start/cancel", auth, body, reply, 5000);
+    settlementHttpStatus.store(status);
+    Serial.printf("[start-cancel] %s HTTP %d\n", cancellation.requestId, status);
+    const char* confirmedId = reply["data"]["requestId"] | "";
+    if (status == 200 && reply["success"] == true && strcmp(confirmedId, cancellation.requestId) == 0) {
+      xQueueReceive(startCancellations, &cancellation, 0);
+      Receipt acknowledgement{};
+      acknowledgement.startCancelled = true;
+      xQueueOverwrite(stopReplies, &acknowledgement);
+    }
+    return;
+  }
+
   StartJob start;
   if (xQueueReceive(startJobs, &start, 0) != pdTRUE) {
     pollReceipt(base, auth);
@@ -194,7 +226,7 @@ inline void processSessionRequests(const String& base, const String& auth) {
   const char* sessionId = response["data"]["sessionId"] | "";
   StartReply result{};
   result.status = status;
-  if (status == 201 && response["data"]["allowed"] == true && strlen(sessionId) < sizeof(result.sessionId)) {
+  if (status == 201 && response["data"]["allowed"] == true && sessionId[0] && strlen(sessionId) < sizeof(result.sessionId)) {
     strlcpy(result.sessionId, sessionId, sizeof(result.sessionId));
     result.energyLimitKwh = response["data"]["energyLimitKwh"] | 0.0f;
   } else if (status < 0 || status >= 500 || status == 201) {
@@ -203,9 +235,11 @@ inline void processSessionRequests(const String& base, const String& auth) {
       xQueueOverwrite(startJobs, &start);
       return;
     }
+    result.uncertain = true;
     if (status == HTTPC_ERROR_READ_TIMEOUT) result.status = RFID_BACKEND_READ_TIMEOUT;
     else if (status < 0) result.status = RFID_BACKEND_UNREACHABLE;
   }
+  if (!result.sessionId[0] && start.attempts && status != 202) result.uncertain = true;
   const char* message = response["message"] | "";
   Serial.printf("[session-start] HTTP %d%s%.180s\n", status, message[0] ? " - " : "", message);
   xQueueOverwrite(startReplies, &result);
@@ -215,6 +249,7 @@ inline bool initSessionLink() {
   if (!ENABLE_BACKEND_SESSIONS) return true;
   if (!sessionStore.begin("evsession", false)) return false;
   startJobs = xQueueCreate(1, sizeof(StartJob));
+  startCancellations = xQueueCreate(1, sizeof(StartCancellation));
   startReplies = xQueueCreate(1, sizeof(StartReply));
   stopJobs = xQueueCreate(1, sizeof(StopJob));
   stopReplies = xQueueCreate(1, sizeof(Receipt));
@@ -222,7 +257,7 @@ inline bool initSessionLink() {
   receiptUpdates = xQueueCreate(1, sizeof(Receipt));
   recoveryQueries = xQueueCreate(1, sizeof(StartReply));
   remoteStops = xQueueCreate(1, sizeof(StartReply));
-  if (!startJobs || !startReplies || !stopJobs || !stopReplies || !remoteStops || !receiptQueries || !receiptUpdates || !recoveryQueries) return false;
+  if (!startJobs || !startCancellations || !startReplies || !stopJobs || !stopReplies || !remoteStops || !receiptQueries || !receiptUpdates || !recoveryQueries) return false;
   StopJob pending{};
   if (sessionStore.getBytesLength("pendingStop") == sizeof(pending) &&
       sessionStore.getBytes("pendingStop", &pending, sizeof(pending)) == sizeof(pending)) {

@@ -1,7 +1,7 @@
 const { redeemEnrollment } = require('../services/deviceEnrollment');
 const router = require('express').Router();
 const { validId } = require('./sessionData');
-const { deviceReceipt, heartbeat, startSession, stopSession, reportIdleFault, faultReasons } = require('../services/deviceSessions');
+const { deviceReceipt, heartbeat, startSession, cancelStartRequest, stopSession, reportIdleFault, faultReasons } = require('../services/deviceSessions');
 
 function validSensors(reading) {
   return ['voltage', 'simulatedVoltage', 'current', 'temperature', 'powerW', 'energyKwh', 'elapsedSec']
@@ -48,6 +48,15 @@ router.post('/chargers/:chargerId/start', async (req, res) => {
   } finally {
     console.info("[session-start-duration]", req.params.chargerId, Date.now() - startedAt + "ms");
   }
+});
+
+router.post('/chargers/:chargerId/start/cancel', async (req, res) => {
+  const { requestId, relayClosed } = req.body || {};
+  if (relayClosed !== false || typeof requestId !== 'string' || !/^[a-z0-9_-]{8,64}$/i.test(requestId)) {
+    return res.status(400).json({ success: false, message: 'Cần mã yêu cầu và xác nhận relay đã ngắt.' });
+  }
+  await cancelStartRequest(req.params.chargerId, req.deviceToken, requestId);
+  return res.json({ success: true, data: { requestId } });
 });
 
 router.post('/chargers/:chargerId/sessions/:sessionId/stop', async (req, res) => {

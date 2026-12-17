@@ -76,7 +76,7 @@ inline void telemetryWorker(void *) {
       (relayChanged && now - lastSend >= sessionRetryInterval);
     const bool hasStartJob = ENABLE_BACKEND_SESSIONS && uxQueueMessagesWaiting(startJobs);
     const bool hasStopJob = ENABLE_BACKEND_SESSIONS &&
-      (uxQueueMessagesWaiting(stopJobs) || uxQueueMessagesWaiting(recoveryQueries));
+      (uxQueueMessagesWaiting(stopJobs) || uxQueueMessagesWaiting(recoveryQueries) || uxQueueMessagesWaiting(startCancellations));
     const bool hasSessionJob = hasStartJob || hasStopJob;
     const unsigned long jobInterval = hasStopJob ? sessionRetryInterval
       : hasStartJob ? startRetryInterval : backgroundSessionInterval;
@@ -97,6 +97,7 @@ inline void telemetryWorker(void *) {
         if (ENABLE_BACKEND_SESSIONS && uxQueueMessagesWaiting(stopJobs) == 0 && xQueueReceive(startJobs, &start, 0) == pdTRUE) {
           StartReply reply{};
           reply.status = connected ? RFID_LAN_NAME_UNRESOLVED : RFID_WIFI_UNAVAILABLE;
+          reply.uncertain = start.attempts > 0;
           xQueueOverwrite(startReplies, &reply);
         }
       }

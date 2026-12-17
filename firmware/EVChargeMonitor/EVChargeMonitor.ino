@@ -150,8 +150,8 @@ void handleStationConfigSerial() {
   cmd.trim();
 
   if (cmd.startsWith("SET_API:")) {
-    if (isCharging || waitingAuthorization || waitingSettlement) {
-      Serial.println("[api-usb] Cho tru ranh va dong phien truoc khi doi API.");
+    if (isCharging || waitingAuthorization) {
+      Serial.println("[api-usb] Cho relay ngat va ngung xac thuc truoc khi doi API.");
       return;
     }
     const String value = cmd.substring(8);
@@ -632,6 +632,10 @@ void setup() {
       }
       showNoticeBar("DANG KHOI PHUC PHIEN CU", ILI9341_ORANGE);
       Serial.println("[session] Phien bi gian doan sau khi khoi dong; can doi soat.");
+    } else if (!waitingSettlement && sessionStore.getString("pendingStart", "").length()) {
+      waitingSettlement = true;
+      queuePendingStartCancellation();
+      showNoticeBar("DANG DOI SOAT LAN QUET TRUOC", ILI9341_ORANGE);
     }
   }
 }
@@ -719,6 +723,7 @@ void loop() {
     if (xQueueReceive(stopReplies, &completed, 0) == pdTRUE) {
       sessionStore.remove("activeId");
       sessionStore.remove("pendingStop");
+      sessionStore.remove("pendingStart");
       waitingSettlement = false;
       if (completed.valid) {
         displayedReceipt = completed;
@@ -727,7 +732,7 @@ void loop() {
         if (completed.dueVnd > 0) xQueueOverwrite(receiptQueries, &completed);
       } else {
         drawStandbyScreen();
-        showNoticeBar("XEM HOA DON TREN APP", ILI9341_CYAN);
+        showNoticeBar(completed.startCancelled ? "DA HUY YEU CAU - QUET LAI" : "XEM HOA DON TREN APP", ILI9341_CYAN);
       }
     }
     Receipt updated{};
@@ -766,6 +771,12 @@ void loop() {
           finalizeBackendSession(reply.sessionId, 0, "user_stop", 0, NAN, NAN);
         }
       } else {
+        if (reply.uncertain) {
+          waitingSettlement = true;
+          queuePendingStartCancellation();
+        } else {
+          sessionStore.remove("pendingStart");
+        }
         if (reply.status == 202) {
           showNoticeBar("DA DOC THE - XAC NHAN TREN ADMIN", ILI9341_GREEN);
         } else {
@@ -862,7 +873,12 @@ void loop() {
       authorizationTimeoutShown = false;
       NetworkUse expected = NetworkUse::Idle;
       if (networkUse.compare_exchange_strong(expected, NetworkUse::Charging)) {
-        waitingAuthorization = xQueueSend(startJobs, &job, 0) == pdTRUE;
+        if (sessionStore.putString("pendingStart", job.requestId) == strlen(job.requestId)) {
+          waitingAuthorization = xQueueSend(startJobs, &job, 0) == pdTRUE;
+          if (!waitingAuthorization) sessionStore.remove("pendingStart");
+        } else {
+          showNoticeBar("KHONG LUU DUOC YEU CAU THE", ILI9341_RED);
+        }
       }
       if (waitingAuthorization) showNoticeBar("DANG XAC THUC...", ILI9341_CYAN);
     }

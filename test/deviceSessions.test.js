@@ -580,3 +580,22 @@ test('device restart settles from the last saved reading and debits once', async
   assert.equal(documents.Users.user.wallet_balance, 16000);
   assert.equal(documents.Chargers.first.activeSessionId, null);
 });
+
+test('cancelling a lost start reply clears an unpowered reservation and prevents delayed starts', async () => {
+  const { cancelStartRequest } = require('../src/services/deviceSessions');
+  const { sessionId } = await startSession('first', secret, 'CARD01', 'missed-reply');
+  await cancelStartRequest('first', secret, 'missed-reply');
+  await cancelStartRequest('first', secret, 'missed-reply');
+  assert.equal(documents.Chargers.first.activeSessionId, null);
+  assert.equal(documents.ChargingSessions[sessionId].reason, 'unstarted_cancelled');
+  assert.equal(documents.Users.user.wallet_balance, 20000);
+  assert.equal(documents.Transactions, undefined);
+  await assert.rejects(startSession('first', secret, 'CARD01', 'missed-reply'), /hết hạn/);
+
+  await cancelStartRequest('first', secret, 'late-request');
+  await assert.rejects(startSession('first', secret, 'CARD01', 'late-request'), /hết hạn/);
+  const next = await startSession('first', secret, 'CARD01', 'next-attempt');
+  await heartbeat('first', secret, { relayClosed: true, energyKwh: 0.5 });
+  await assert.rejects(cancelStartRequest('first', secret, 'next-attempt'), /đã cấp điện/);
+  assert.equal(documents.Chargers.first.activeSessionId, next.sessionId);
+});

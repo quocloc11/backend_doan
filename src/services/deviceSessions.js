@@ -199,10 +199,42 @@ function startResponse(sessionId, session) {
     ...(walletLimitVnd != null ? { walletLimitVnd, energyLimitKwh: walletLimitVnd / pricePerKwh / billingScale } : {}) };
 }
 
+function cancellationRef(chargerId, requestId) {
+  const id = createHash('sha256').update(JSON.stringify([chargerId, requestId])).digest('hex');
+  return db.collection('ChargingStartCancellations').doc(id);
+}
+
+async function cancelStartRequest(chargerId, token, requestId) {
+  return db.runTransaction(async tx => {
+    const { ref, data } = await registeredCharger(tx, chargerId, token);
+    const cancellation = cancellationRef(chargerId, requestId);
+    if ((await tx.get(cancellation)).exists) return;
+    const sessionRef = data.activeSessionId ? sessions().doc(data.activeSessionId) : null;
+    const session = sessionRef ? (await tx.get(sessionRef)).data() : null;
+    const now = new Date();
+    if (session?.requestId === requestId) {
+      if (session.status !== 'active' || session.startedAt || session.energyKwh > 0 ||
+          session.elapsedSec > 0 || data.relayClosed !== false || data.status === 'charging') {
+        fail(409, 'Phiên đã cấp điện. Cần gửi số đo kết thúc hoặc đối soát.');
+      }
+      const lockRef = locks().doc(session.userId);
+      const lock = (await tx.get(lockRef)).data();
+      tx.update(sessionRef, { status: 'interrupted', reason: 'unstarted_cancelled', endedAt: now, updatedAt: now });
+      tx.update(ref, { activeSessionId: null, updatedAt: now,
+        status: data.status === 'faulted' ? 'faulted' : data.maintenance ? 'maintenance' : 'available' });
+      if (lock?.sessionId === data.activeSessionId) tx.delete(lockRef);
+    }
+    tx.create(cancellation, { createdAt: now });
+  });
+}
+
 async function startSession(chargerId, token, uid, requestId, supportsWalletLimit) {
   const session = sessions().doc();
   return db.runTransaction(async tx => {
     const { ref, data } = await registeredCharger(tx, chargerId, token);
+    if (requestId && (await tx.get(cancellationRef(chargerId, requestId))).exists) {
+      fail(409, 'Yêu cầu quẹt thẻ đã hết hạn.');
+    }
     if (requestId && data.activeSessionId && data.monitoringOnly !== true && data.status !== 'faulted') {
       const current = (await tx.get(sessions().doc(data.activeSessionId))).data();
       if (current?.requestId === requestId && current.rfidUid === uid && current.status === 'active' &&
@@ -473,4 +505,4 @@ async function reportIdleFault(chargerId, token, eventId, reading) {
   });
 }
 
-module.exports = { checkStart, deviceReceipt, heartbeat, startSession, stopSession, requestStop, cancelUnstartedSession, closeInterruptedSession, reportIdleFault, requestWifiSetup, faultReasons, armRfidCapture, getRfidCapture, cancelRfidCapture };
+module.exports = { checkStart, cancelStartRequest, deviceReceipt, heartbeat, startSession, stopSession, requestStop, cancelUnstartedSession, closeInterruptedSession, reportIdleFault, requestWifiSetup, faultReasons, armRfidCapture, getRfidCapture, cancelRfidCapture };
