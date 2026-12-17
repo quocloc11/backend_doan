@@ -1,3 +1,4 @@
+const { writeRevenueEntries } = require('../models/revenueDaily');
 const { createHash, timingSafeEqual } = require('node:crypto');
 const { deviceQr, vietQrUrl } = require('../models/vietQr');
 const { db } = require('../config/firebase');
@@ -54,12 +55,14 @@ async function settleInvoice({ code, amount, reference }) {
     const now = new Date();
     tx.create(receiptRef, { sessionId, amount, reference, createdAt: now });
     tx.update(sessionRef, { paymentStatus: 'paid', amountDue: 0, chargedAmount: payment.settled_amount + amount, paidAt: now, updatedAt: now });
-    tx.update(paymentRef, { settled_amount: payment.settled_amount + amount, settlement_status: 'confirmed', payment_reference: reference, payment_confirmed_at: now,
+    const settlement = { settled_amount: payment.settled_amount + amount, settlement_status: 'confirmed', payment_reference: reference, payment_confirmed_at: now,
       collections: {
         wallet: payment.collections?.wallet ?? (payment.settled_amount > 0 ? { amount: payment.settled_amount, date: payment.date } : null),
         qr: { amount, date: now },
       },
-    });
+    };
+    writeRevenueEntries(db, tx, paymentRef.id, { ...payment, ...settlement }, payment);
+    tx.update(paymentRef, settlement);
     return 200;
   });
 }

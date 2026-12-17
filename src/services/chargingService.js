@@ -2,7 +2,7 @@ const { billingScaleForStation } = require('../models/billingEnergy');
 const timestamp = require('../models/timestamp');
 const { vndAmount } = require('../models/transactionReport');
 const { db } = require('../config/firebase');
-const { FieldValue } = require('firebase-admin/firestore');
+const { writeRevenueEntries } = require('../models/revenueDaily');
 
 const chargingService = {
   getStations: async () => {
@@ -34,7 +34,7 @@ const chargingService = {
         cost: cost || 0,
         card_id: card_id || 'N/A',
         status: 'completed',
-        date: FieldValue.serverTimestamp(),
+        date: new Date(),
       };
 
       if (userDoc.exists) {
@@ -50,6 +50,7 @@ const chargingService = {
         }
       }
 
+      writeRevenueEntries(db, transaction, txRef.id, record);
       transaction.set(txRef, record);
     });
 

@@ -9,12 +9,11 @@ const { db } = require('../config/firebase');
 const { chargingSessionsCollection } = require('../models/chargingSession');
 const { amountRange, dateRange, transactionReport } = require('../models/transactionReport');
 const { validId, sessionView } = require('./sessionData');
-const { verifyAdmin } = require('../middlewares/authMiddleware');
+const { readRevenueReport } = require('../models/revenueDaily');
+const { verifyAdmin, verifyRfidOperator } = require('../middlewares/authMiddleware');
 const { getAllStationsAdmin, createStation, updateStation, deleteStation } = require('../controllers/adminController');
 
 const { listRequests, decideRequest, deviceApiUrl } = require('../services/chargerRequests');
-
-router.use(verifyAdmin); // Chặn toàn bộ nếu không phải admin
 
 const { invoiceConfig } = require('../services/sessionInvoices');
 const { requestStop, cancelUnstartedSession, closeInterruptedSession, requestWifiSetup, armRfidCapture, getRfidCapture, cancelRfidCapture } = require('../services/deviceSessions');
@@ -25,7 +24,7 @@ const { bindRfidForUser } = require('../controllers/rfidController');
 const { momoConfig } = require('../services/momoPayments');
 const { topUpConfig } = require('../services/cloudTopups');
 
-router.get('/operating-settings', (req, res) => {
+router.get('/operating-settings', verifyAdmin, (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json({ success: true, data: {
     firestoreMode: process.env.FIRESTORE_EMULATOR_HOST ? 'emulator' : 'cloud',
@@ -38,7 +37,7 @@ router.get('/operating-settings', (req, res) => {
   } });
 });
 
-router.get('/alerts', async (req, res) => {
+router.get('/alerts', verifyAdmin, async (req, res) => {
   const { stationId } = req.query;
   if (stationId !== undefined && !validId(stationId)) return res.sendStatus(400);
   const collection = db.collection('DeviceAlerts');
@@ -53,6 +52,7 @@ router.get('/alerts', async (req, res) => {
   return res.json({ success: true, data: alerts });
 });
 
+router.use('/rfid/capture', verifyAdmin);
 router.route('/rfid/capture/:id')
   .post(async (req, res) => {
     if (process.env.FIRESTORE_MODE === 'cloud') return res.status(410).json({
@@ -72,7 +72,7 @@ router.route('/rfid/capture/:id')
     res.json({ success: true });
   });
 
-router.get('/rfid', async (req, res) => {
+router.get('/rfid', verifyRfidOperator, async (req, res) => {
   const snapshot = await db.collection('Rfids').get();
   res.json({ success: true, data: snapshot.docs.map(doc => {
     const { rfid_uid, user_id, locked, owner_email } = doc.data();
@@ -80,14 +80,15 @@ router.get('/rfid', async (req, res) => {
   }) });
 });
 
-router.post('/rfid', async (req, res) => {
+router.post('/rfid', verifyRfidOperator, async (req, res) => {
   const { email, rfidUid, captureChargerId } = req.body || {};
-  if (process.env.FIRESTORE_MODE === 'cloud' && captureChargerId !== undefined) {
+  const usbOnly = process.env.FIRESTORE_MODE === 'cloud' || req.user.role === 'counter';
+  if (usbOnly && captureChargerId !== undefined) {
     return res.status(410).json({ success: false, message: 'Thẻ mới được cấp tại quầy qua đầu đọc USB.' });
   }
   if (typeof email !== 'string' || email.trim().length > 254 || !email.trim().includes('@') ||
       (captureChargerId === undefined
-        ? (process.env.FIRESTORE_MODE === 'cloud' && req.body?.reader !== 'usb') || typeof rfidUid !== 'string' || !/^(?:[0-9a-f]{2}){2,10}$/i.test(rfidUid.trim())
+        ? (usbOnly && req.body?.reader !== 'usb') || typeof rfidUid !== 'string' || !/^(?:[0-9a-f]{2}){2,10}$/i.test(rfidUid.trim())
         : !validId(captureChargerId))) {
     return res.status(400).json({ success: false, message: 'Nhập email tài khoản và quét thẻ bằng đầu đọc USB hoặc tại trụ.' });
   }
@@ -96,19 +97,44 @@ router.post('/rfid', async (req, res) => {
     return res.status(accounts.empty ? 404 : 409).json({ success: false,
       message: accounts.empty ? 'Không tìm thấy tài khoản có email này.' : 'Email trùng trên nhiều tài khoản.' });
   }
+  if (accounts.docs[0].data().role !== 'user') {
+    return res.status(400).json({ success: false, message: 'Chỉ cấp thẻ cho tài khoản khách hàng.' });
+  }
   return bindRfidForUser(res, {
     userId: accounts.docs[0].id, rfidUid, ownerEmail: email.trim(), captureChargerId, adminId: req.user.userId,
   });
 });
 
-router.patch('/rfid/:id', async (req, res) => {
+router.patch('/rfid/:id', verifyRfidOperator, async (req, res) => {
   if (!validId(req.params.id) || typeof req.body?.locked !== 'boolean') return res.sendStatus(400);
   const ref = db.collection('Rfids').doc(req.params.id);
   await db.runTransaction(async tx => {
     if (!(await tx.get(ref)).exists) throw Object.assign(new Error('Không tìm thấy thẻ.'), { status: 404 });
-    tx.update(ref, { locked: req.body.locked });
+    tx.update(ref, { locked: req.body.locked, lockUpdatedBy: req.user.userId, lockUpdatedAt: new Date() });
   });
   return res.json({ success: true });
+});
+
+router.use(verifyAdmin);
+
+router.patch('/rfid-operators', async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+  const { enabled } = req.body || {};
+  if (email.length > 254 || !email.includes('@') || typeof enabled !== 'boolean') return res.sendStatus(400);
+  const accounts = await db.collection('Users').where('email', '==', email).get();
+  if (accounts.size !== 1) {
+    return res.status(accounts.empty ? 404 : 409).json({ success: false,
+      message: accounts.empty ? 'Không tìm thấy tài khoản nhân viên.' : 'Email trùng trên nhiều tài khoản.' });
+  }
+  const ref = db.collection('Users').doc(accounts.docs[0].id);
+  await db.runTransaction(async tx => {
+    const account = (await tx.get(ref)).data();
+    if (account?.email !== email || !['user', 'counter'].includes(account.role)) {
+      throw Object.assign(new Error('Không thể thay đổi quyền của tài khoản này.'), { status: 409 });
+    }
+    tx.update(ref, { role: enabled ? 'counter' : 'user', roleUpdatedAt: new Date(), roleUpdatedBy: req.user.userId });
+  });
+  return res.json({ success: true, message: enabled ? 'Đã cấp quyền nhân viên quầy.' : 'Đã thu hồi quyền nhân viên quầy.' });
 });
 
 router.get('/charger-directory', async (req, res) => {
@@ -339,12 +365,13 @@ router.get('/transaction-report', async (req, res) => {
     return res.status(400).json({ success: false, message: 'Bộ lọc phân trang không hợp lệ.' });
   }
   const term = page === undefined ? '' : search?.trim().toLocaleLowerCase('vi-VN') || '';
-  const [snapshot, stations, chargers] = await Promise.all([
-    readTransactions(page !== undefined),
+  const useDaily = req.query.revenue === '1' && category === 'chargingConfirmed' && process.env.EV_REVENUE_DAILY_INDEX === '1';
+  const [report, stations, chargers] = await Promise.all([
+    useDaily ? readRevenueReport(db, range, dates)
+      : readTransactions(page !== undefined).then(snapshot => transactionReport(snapshot.docs, range, dates)),
     term ? db.collection('Stations').get() : null,
     term ? db.collection('Chargers').get() : null,
   ]);
-  const report = transactionReport(snapshot.docs, range, dates);
   if (page !== undefined) {
     const stationNames = new Map(stations?.docs.map(doc => [doc.id, doc.data().name]));
     const chargerCodes = new Map(chargers?.docs.map(doc => [doc.id, doc.data().code]));

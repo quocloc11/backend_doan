@@ -35,6 +35,13 @@ function withinDate(date, dates) {
   return !dates?.bounded || (Date.parse(date) >= dates.from && Date.parse(date) < dates.until);
 }
 
+function collectionPostings(tx) {
+  const postings = Object.values(tx.collections || {}).filter(posting => vndAmount(posting?.amount) > 0)
+    .map(posting => ({ amount: vndAmount(posting.amount), date: timestamp(posting.date) }));
+  return postings.length && postings.reduce((sum, posting) => sum + posting.amount, 0) === vndAmount(tx.settled_amount)
+    ? postings : null;
+}
+
 function normalizeTransaction(doc, dates) {
   const tx = doc.data();
   const billed = vndAmount(tx.cost);
@@ -60,9 +67,8 @@ function normalizeTransaction(doc, dates) {
 
   let date = timestamp(tx.payment_confirmed_at ?? tx.date ?? tx.created_at);
   if (category === 'chargingConfirmed' && dates?.bounded && tx.collections) {
-    const postings = Object.values(tx.collections).filter(posting => vndAmount(posting?.amount) > 0)
-      .map(posting => ({ amount: vndAmount(posting.amount), date: timestamp(posting.date) }));
-    if (postings.length && postings.reduce((sum, posting) => sum + posting.amount, 0) === settled) {
+    const postings = collectionPostings(tx);
+    if (postings) {
       const inRange = postings.filter(posting => withinDate(posting.date, dates));
       if (!inRange.length) return null;
       amount = inRange.reduce((sum, posting) => sum + posting.amount, 0);
@@ -81,8 +87,11 @@ function normalizeTransaction(doc, dates) {
 }
 
 function transactionReport(documents, range, dates) {
-  const transactions = documents.map(doc => normalizeTransaction(doc, dates))
-    .filter(tx => tx && withinDate(tx.date, dates))
+  return summarizeTransactions(documents.map(doc => normalizeTransaction(doc, dates)), range, dates);
+}
+
+function summarizeTransactions(rows, range, dates) {
+  const transactions = rows.filter(tx => tx && withinDate(tx.date, dates))
     .filter(tx => tx.amount === null ? !range.bounded : tx.amount >= range.minAmount && tx.amount <= range.maxAmount)
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.id.localeCompare(b.id));
   const categories = {
@@ -118,4 +127,4 @@ function transactionReport(documents, range, dates) {
   };
 }
 
-module.exports = { amountRange, dateRange, transactionReport, vndAmount, normalizeTransaction };
+module.exports = { amountRange, dateRange, transactionReport, vndAmount, normalizeTransaction, collectionPostings, summarizeTransactions };

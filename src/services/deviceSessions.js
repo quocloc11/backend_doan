@@ -1,3 +1,4 @@
+const { writeRevenueEntries } = require('../models/revenueDaily');
 const { billingScaleForStation, billingEnergy } = require('../models/billingEnergy');
 const { createHash, timingSafeEqual } = require('node:crypto');
 const { db } = require('../config/firebase');
@@ -365,14 +366,16 @@ async function stopSession(chargerId, token, sessionId, reading) {
       : !recovering && Number.isFinite(startTime) ? Math.max(0, Math.round((now.getTime() - startTime) / 1000)) : null;
 
     if (settledAmount) tx.update(userRef, { wallet_balance: balance - settledAmount });
-    tx.create(paymentRef, {
+    const payment = {
       transaction_type: 'charging', status: 'completed', session_id: sessionId,
       station_id: session.stationId, charger_id: chargerId, user_id: session.userId,
       energy_kwh: reading.energyKwh,
       ...(session.billingScale ? { billing_scale: session.billingScale, billed_energy_kwh: billedEnergyKwh } : {}), ...(elapsedSec == null ? {} : { duration_min: Math.ceil(elapsedSec / 60) }), cost, settled_amount: settledAmount,
       settlement_status: confirmed ? 'confirmed' : 'unconfirmed', date: now,
       collections: settledAmount > 0 ? { wallet: { amount: settledAmount, date: now } } : {},
-    });
+    };
+    writeRevenueEntries(db, tx, paymentRef.id, payment);
+    tx.create(paymentRef, payment);
     const closed = { status, reason, ...(cost < measuredCost ? { measuredCost } : {}), energyKwh: reading.energyKwh, elapsedSec, cost, amountDue,
       paymentStatus, paymentCode, chargedAmount: settledAmount, endedAt: now, updatedAt: now,
       ...(paymentStatus === 'paid' ? { paidAt: now } : {}) };
@@ -491,13 +494,16 @@ async function closeInterruptedSession(sessionId, adminId, reason) {
       }
       cost = Math.min(measuredCost, session.walletLimitVnd, user.wallet_balance);
       if (cost) tx.update(userRef, { wallet_balance: user.wallet_balance - cost });
-      tx.create(db.collection('Transactions').doc('device-' + sessionId), {
+      const paymentRef = db.collection('Transactions').doc('device-' + sessionId);
+      const payment = {
         transaction_type: 'charging', status: 'completed', session_id: sessionId,
         station_id: session.stationId, charger_id: session.chargerId, user_id: session.userId,
         energy_kwh: session.energyKwh, cost, settled_amount: cost,
         settlement_status: 'confirmed', date: now,
         collections: cost ? { wallet: { amount: cost, date: now } } : {},
-      });
+      };
+      writeRevenueEntries(db, tx, paymentRef.id, payment);
+      tx.create(paymentRef, payment);
     }
     tx.update(ref, {
       status: 'interrupted', reason: 'admin_interrupted_close', closedBy: adminId, closeReason: reason,

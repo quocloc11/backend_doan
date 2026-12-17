@@ -38,3 +38,19 @@ Nạp firmware có chuỗi PEM CA gốc tương ứng với chứng chỉ HTTPS,
 - Báo cáo đã phân trang theo kết quả và giữ tổng doanh thu trên cả kỳ lọc. Backend hiện vẫn tổng hợp từ toàn bộ bộ sưu tập giao dịch và tái sử dụng snapshot tối đa 10 giây. Với dữ liệu lớn, cần bảng doanh thu theo ngày có chỉ mục hoặc pipeline tổng hợp riêng để giới hạn lượt đọc.
 - Đầu đọc USB tại quầy cần xuất đúng UID HEX và thứ tự byte của trụ. Trình duyệt nhận đầu đọc như bàn phím. Quyền cấp thẻ thuộc tài khoản Admin, vì vậy chỉ mở chức năng này cho nhân viên được giao nhiệm vụ.
 - Gỡ trụ là ngừng sử dụng, thu hồi khóa thiết bị và giữ hồ sơ phiên. Trụ đã kích hoạt cần xác nhận relay đang ngắt và còn gửi heartbeat.
+
+## Bật báo cáo doanh thu theo ngày
+
+1. Triển khai backend mới với `EV_REVENUE_DAILY_INDEX=0` để các khoản thu mới tự cập nhật `RevenueDailyEntries` cùng giao dịch gốc. Báo cáo vẫn hoạt động trong thời gian chuyển đổi.
+2. Trong backend mới, dùng cấu hình Firestore của đúng môi trường và chạy:
+   ```bash
+   node scripts/backfill-revenue-daily.js
+   node scripts/backfill-revenue-daily.js --apply
+   ```
+   Lệnh đầu chỉ đọc và đếm. Lệnh thứ hai ghi lại lịch sử và có thể chạy lại khi bị gián đoạn. Mỗi giao dịch có doanh thu dùng một bản ghi cho mỗi ngày thực thu theo giờ Việt Nam. Đợt chạy đầu tiêu tốn lượt đọc lịch sử và lượt ghi chỉ mục.
+3. Sau khi lệnh hoàn thành, đặt `EV_REVENUE_DAILY_INDEX=1` trên Render và triển khai lại backend. Khi dùng Firestore với cấu hình mặc định, trường `day` dùng chỉ mục đơn tự động. Trang Doanh thu mặc định mở 30 ngày gần nhất. Dữ liệu trong kỳ vẫn được nhóm theo phiên trước khi lọc khoảng tiền.
+4. Đối chiếu một kỳ cũ và một kỳ có phiên mới để xác nhận tổng tiền, số phiên và phân nhóm theo trạm/trụ. Có thể trả biến về `0` để dùng báo cáo cũ khi cần đối chiếu.
+
+## Cấp quyền cho nhân viên quầy
+
+Tạo tài khoản riêng cho từng nhân viên qua màn hình đăng ký. Trong Admin, vào **Thẻ RFID → Quyền nhân viên quầy**, nhập email và chọn **Cấp quyền**. Nhân viên đăng nhập bằng tài khoản đó tại `/admin/login` và dùng đầu đọc USB tại quầy để cấp thẻ. Khu vực quầy cho phép xem danh sách thẻ, cấp thẻ, khóa và mở khóa. Khi thu hồi quyền, backend kiểm tra lại quyền trên mỗi yêu cầu quản lý thẻ.

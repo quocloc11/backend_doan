@@ -38,6 +38,7 @@ const db = { collection, async runTransaction(callback) {
     get: async ref => read(ref),
     update: (ref, data) => change(ref, 'update', data),
     create: (ref, data) => change(ref, 'create', data),
+    set: (ref, data) => change(ref, 'set', data),
     delete: ref => change(ref, 'delete'),
   });
   for (const apply of changes) apply();

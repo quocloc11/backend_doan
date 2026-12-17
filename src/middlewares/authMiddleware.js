@@ -25,7 +25,7 @@ function verifyAccount(req, res, next) {
       const account = await db.collection('Users').doc(req.user.userId).get();
       if (!account.exists) return res.status(401).json({ success: false, message: 'Tài khoản không tồn tại' });
       req.account = account.data();
-      req.user.role = req.account.role === 'admin' ? 'admin' : 'user';
+      req.user.role = ['admin', 'counter'].includes(req.account.role) ? req.account.role : 'user';
       return next();
     } catch (error) {
       return next(error);
@@ -42,4 +42,13 @@ function verifyAdmin(req, res, next) {
   });
 }
 
-module.exports = { verifyToken, verifyAccount, verifyAdmin };
+function verifyRfidOperator(req, res, next) {
+  return verifyAccount(req, res, () => {
+    if (!['admin', 'counter'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Cần quyền quản lý thẻ RFID' });
+    }
+    return next();
+  });
+}
+
+module.exports = { verifyToken, verifyAccount, verifyAdmin, verifyRfidOperator };

@@ -225,7 +225,7 @@ test('legacy settlement and webhook still perform their existing writes', async 
   });
   assert.equal(stop.status, 200);
   assert.equal((await stop.json()).transactionId, 'generatedId');
-  assert.equal(writes.at(-2).values.wallet_balance, 9000);
+  assert.equal(writes.at(-3).values.wallet_balance, 9000);
   assert.equal(writes.at(-1).values.status, 'completed');
   assert.equal(writes.at(-1).values.settlement_status, 'confirmed');
   assert.equal(writes.at(-1).values.settled_amount, 3000);
@@ -240,7 +240,7 @@ test('legacy settlement and webhook still perform their existing writes', async 
 test('charging records the amount actually debited and leaves missing wallets unconfirmed', async () => {
   const options = { method: 'POST', body: { user_id: 'u1', station_id: 'ST1', cost: 15000 } };
   assert.equal((await request('/stop', options)).status, 200);
-  assert.equal(writes.at(-2).values.wallet_balance, 0);
+  assert.equal(writes.at(-3).values.wallet_balance, 0);
   assert.equal(writes.at(-1).values.cost, 15000);
   assert.equal(writes.at(-1).values.settled_amount, 12000);
   const writeCount = writes.length;
@@ -709,5 +709,37 @@ test('only Admin can rename or retire a charger and an open session blocks retir
     assert.equal((await request(path + '/device-key', { auth, method: 'POST' })).status, 409);
   } finally {
     delete records.Chargers[id];
+  }
+});
+
+test('counter can issue and lock USB cards and loses access when revoked', async () => {
+  records.Users.staff = { email: 'staff@example.invalid', role: 'user' };
+  const admin = token('admin');
+  const staff = token('staff');
+  const changeRole = (auth, enabled, email = 'staff@example.invalid') =>
+    request('/admin/rfid-operators', { method: 'PATCH', auth, body: { email, enabled } });
+  try {
+    assert.equal((await changeRole(staff, true)).status, 403);
+    assert.equal((await changeRole(admin, true, 'admin@example.invalid')).status, 409);
+    assert.equal((await changeRole(admin, true)).status, 200);
+    assert.equal(writes.at(-1).values.role, 'counter');
+    // This fixture records updates without applying them to the in-memory user.
+    records.Users.staff.role = writes.at(-1).values.role;
+    assert.equal((await request('/me', { auth: staff }).then(res => res.json())).data.role, 'counter');
+    assert.equal((await request('/admin/rfid', { auth: staff })).status, 200);
+    assert.equal((await request('/admin/rfid', { method: 'POST', auth: staff,
+      body: { reader: 'usb', rfidUid: '112233AA', email: 'user@example.invalid' } })).status, 200);
+    assert.equal(writes.at(-1).values.linked_by, 'staff');
+    assert.equal((await request('/admin/rfid/r1', { method: 'PATCH', auth: staff, body: { locked: true } })).status, 200);
+    assert.equal(writes.at(-1).values.lockUpdatedBy, 'staff');
+    for (const endpoint of ['/admin/transaction-report', '/admin/stations', '/admin/rfid/capture/managed']) {
+      assert.equal((await request(endpoint, { auth: staff })).status, 403);
+    }
+    assert.equal((await changeRole(staff, false)).status, 403);
+    assert.equal((await changeRole(admin, false)).status, 200);
+    records.Users.staff.role = writes.at(-1).values.role;
+    assert.equal((await request('/admin/rfid', { auth: staff })).status, 403);
+  } finally {
+    delete records.Users.staff;
   }
 });
