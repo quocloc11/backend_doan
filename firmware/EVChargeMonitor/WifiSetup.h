@@ -58,6 +58,10 @@ class WifiSetup {
   }
 
   void tick() {
+    if (WiFi.status() == WL_CONNECTED &&
+        (strncmp(TELEMETRY_API_BASE, "https://", 8) == 0 || strncmp(current.api, "https://", 8) == 0)) {
+      startDeviceClockSync();
+    }
     if (!portal.active) {
       const unsigned long now = millis();
       if (WiFi.status() == WL_CONNECTED) disconnectedAt = now;
@@ -139,7 +143,7 @@ class WifiSetup {
     JsonDocument reply;
     const String target = resolveLanApi(updated.api, true);
     const int status = target.length() ? sendDeviceRequest(target + "/device/chargers/" + updated.id + "/heartbeat",
-      String("Bearer ") + updated.key, "{\"relayClosed\":false,\"supportsWifiSetup\":true}", reply, 5000) : -1;
+      String("Bearer ") + updated.key, "{\"relayClosed\":false,\"supportsWifiSetup\":true}", reply, 5000, 12000) : -1;
     const bool reachable = status == 200 && reply["success"] == true;
     const bool saved = reachable && storage.putBytes("provisioned", &updated, sizeof(updated)) == sizeof(updated);
     if (saved) {

@@ -47,22 +47,33 @@ inline bool confirmsClosedSession(const JsonDocument& response, const char* sess
      strcmp(status, "faulted") == 0 || strcmp(status, "interrupted") == 0);
 }
 
+// All callers run on the network task. Restart an unsuccessful sync at
+// intervals so that a failed DNS lookup or a network change can recover.
+inline void startDeviceClockSync() {
+#ifdef EV_DEVICE_CA_CERT
+  static bool started = false;
+  static unsigned long lastStart = 0;
+  const unsigned long now = millis();
+  if (time(nullptr) >= 1704067200 || (started && now - lastStart < 30000)) return;
+  configTime(0, 0, "time.google.com", "pool.ntp.org", "time.cloudflare.com");
+  started = true;
+  lastStart = now;
+  Serial.println("[https] Dang dong bo gio NTP");
+#endif
+}
+
 inline int sendDeviceRequest(const String& url, const String& authorization,
-    const String& body, JsonDocument& reply, uint16_t readTimeoutMs = 1500) {
+    const String& body, JsonDocument& reply, uint16_t readTimeoutMs = 1500, uint16_t clockWaitMs = 4000) {
   WiFiClient localClient;
   WiFiClientSecure secureClient;
   WiFiClient* client = &localClient;
   const bool usesTls = url.startsWith("https://");
   if (usesTls) {
 #ifdef EV_DEVICE_CA_CERT
-    static bool ntpStarted = false;
-    if (!ntpStarted) {
-      configTime(0, 0, "pool.ntp.org", "time.google.com");
-      ntpStarted = true;
-    }
+    startDeviceClockSync();
     struct tm now{};
-    if (!getLocalTime(&now, 4000)) {
-      Serial.println("[https] Chua dong bo gio NTP. Kiem tra Internet cua ESP32.");
+    if (!getLocalTime(&now, clockWaitMs)) {
+      Serial.println("[https] Chua dong bo gio NTP. Kiem tra Internet va UDP 123 cua ESP32.");
       return -1;
     }
     secureClient.setCACert(EV_DEVICE_CA_CERT);
